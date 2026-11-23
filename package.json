@@ -1,0 +1,16 @@
+{
+  "name": "aegis402-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "On-chain Rust firewall & MCP adapter stopping prompt-injection wallet drains for x402 AI agents on Solana.",
+  "scripts": {
+    "anchor:build": "pnpm --dir anchor run build || (cd anchor && anchor build)",
+    "anchor:test": "cd anchor && anchor test",
+    "mcp:build": "pnpm --filter @aegis402/mcp build",
+    "web:dev": "pnpm --filter @aegis402/web dev",
+    "web:build": "pnpm --filter @aegis402/web build"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

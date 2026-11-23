@@ -1,0 +1,25 @@
+[package]
+name = "aegis402"
+version = "0.1.0"
+description = "On-chain Rust PDA firewall & x402 CPI adapter for autonomous AI agents on Solana"
+edition = "2021"
+rust-version = "1.75.0"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "aegis402"
+
+[features]
+default = []
+cpi = ["no-entrypoint"]
+no-entrypoint = []
+no-idl = []
+no-log-ix-name = []
+idl-build = ["anchor-lang/idl-build", "anchor-spl/idl-build"]
+anchor-debug = []
+custom-heap = []
+custom-panic = []
+
+[dependencies]
+anchor-lang = "=0.30.0"
+anchor-spl = "=0.30.0"
