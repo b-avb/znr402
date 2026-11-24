@@ -7,8 +7,14 @@
     "anchor:build": "pnpm --dir anchor run build || (cd anchor && anchor build)",
     "anchor:test": "cd anchor && anchor test",
     "mcp:build": "pnpm --filter @aegis402/mcp build",
+    "mcp:test": "pnpm --filter @aegis402/mcp test",
     "web:dev": "pnpm --filter @aegis402/web dev",
     "web:build": "pnpm --filter @aegis402/web build"
+  },
+  "pnpm": {
+    "overrides": {
+      "uuid": "^9.0.1"
+    }
   },
   "engines": {
     "node": ">=20.0.0"

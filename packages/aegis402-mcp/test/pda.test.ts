@@ -226,4 +226,20 @@ describe("pda helpers", () => {
       expect((caught as AegisValidationError).code).toBe("INVALID_PUBKEY");
     }
   });
+
+  it("derives deterministic WhitelistEntry PDAs matching Rust SEED_WHITELIST", async () => {
+    const { deriveWhitelistEntryPda } = await import("../src/pda.js");
+    const owner = Keypair.generate().publicKey;
+    const recipient = Keypair.generate().publicKey;
+    const { vaultPolicy, programId } = deriveVaultAddresses(owner, "prod-vault");
+
+    const derived = deriveWhitelistEntryPda(vaultPolicy, recipient, programId);
+    const [expected, expectedBump] = PublicKey.findProgramAddressSync(
+      [Buffer.from("whitelist"), vaultPolicy.toBuffer(), recipient.toBuffer()],
+      programId,
+    );
+
+    expect(derived.address.toBase58()).toBe(expected.toBase58());
+    expect(derived.bump).toBe(expectedBump);
+  });
 });

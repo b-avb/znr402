@@ -306,6 +306,27 @@ export function deriveQuarantinePda(
   return { address, bump };
 }
 
+export function deriveWhitelistEntryPda(
+  vaultPolicy: PublicKey | string,
+  recipient: PublicKey | string,
+  programId: PublicKey | string = AEGIS402_PROGRAM_ID,
+): PdaResult {
+  const vaultPolicyPk = toPublicKey(vaultPolicy, "vaultPolicy");
+  const recipientPk = toPublicKey(recipient, "recipient");
+  const programPk = toPublicKey(programId, "programId");
+
+  const [address, bump] = PublicKey.findProgramAddressSync(
+    [
+      Buffer.from(AEGIS_SEEDS.WHITELIST, "utf8"),
+      vaultPolicyPk.toBuffer(),
+      recipientPk.toBuffer(),
+    ],
+    programPk,
+  );
+
+  return { address, bump };
+}
+
 export function parseU64(
   value: bigint | number | string,
   fieldName = "value",

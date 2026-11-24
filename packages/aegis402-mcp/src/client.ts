@@ -13,6 +13,7 @@ import {
   deriveQuarantinePda,
   deriveReceiptPda,
   deriveVaultAddresses,
+  deriveWhitelistEntryPda,
   formatTokenUnits,
   parseU64,
   publicKeysEqual,
@@ -75,6 +76,7 @@ export class Aegis402Client {
   static readonly deriveVaultAddresses = deriveVaultAddresses;
   static readonly deriveReceiptPda = deriveReceiptPda;
   static readonly deriveQuarantinePda = deriveQuarantinePda;
+  static readonly deriveWhitelistEntryPda = deriveWhitelistEntryPda;
 
   readonly programId: PublicKey;
   readonly connection: Connection;
@@ -233,6 +235,7 @@ export class Aegis402Client {
     challenge: X402Challenge,
     destinationTokenAccount?: PublicKey,
     vaultAuthority?: PublicKey,
+    hasWhitelistPda = false,
   ): PolicyCheckResult {
     if (challenge.amount <= 0n) {
       return {
@@ -304,14 +307,16 @@ export class Aegis402Client {
       };
     }
 
-    const whitelisted = policy.whitelist.some((entry, idx) =>
-      publicKeysEqual(
-        entry,
-        challenge.recipient,
-        `policy.whitelist[${idx}]`,
-        "challenge.recipient",
-      ),
-    );
+    const whitelisted =
+      hasWhitelistPda ||
+      policy.whitelist.some((entry, idx) =>
+        publicKeysEqual(
+          entry,
+          challenge.recipient,
+          `policy.whitelist[${idx}]`,
+          "challenge.recipient",
+        ),
+      );
     if (!whitelisted) {
       const recipientPk = toPublicKey(
         challenge.recipient,
@@ -436,6 +441,24 @@ export class Aegis402Client {
     const createMissingAta =
       options?.createMissingDestinationAta ?? this.createMissingDestinationAta;
 
+    const inlineWhitelisted = policy.whitelist.some((entry, idx) =>
+      publicKeysEqual(
+        entry,
+        challengeRecipient,
+        `policy.whitelist[${idx}]`,
+        "challenge.recipient",
+      ),
+    );
+    const whitelistEntryPda = inlineWhitelisted
+      ? null
+      : deriveWhitelistEntryPda(vaultPolicy, challengeRecipient, this.programId)
+          .address;
+    const hasWhitelistPda =
+      whitelistEntryPda !== null
+        ? await this.adapter.accountExists(whitelistEntryPda)
+        : false;
+    const resolvedWhitelistEntry = hasWhitelistPda ? whitelistEntryPda : null;
+
     if (mode === "red-team") {
       const agentSigner = this.requireAgentKeypair();
       const vector: RedTeamVector = options?.redTeamVector ?? "program";
@@ -464,6 +487,7 @@ export class Aegis402Client {
             resourceUri: challenge.resourceUri,
             createMissingAta: !ataExists && createMissingAta,
             mint: policyTokenMint,
+            whitelistEntry: resolvedWhitelistEntry,
           });
         }
 
@@ -501,6 +525,7 @@ export class Aegis402Client {
       challenge,
       destinationTokenAccount,
       vaultAuthority,
+      hasWhitelistPda,
     );
 
     if (!preCheck.allowed) {
@@ -566,6 +591,7 @@ export class Aegis402Client {
         resourceUri: boundResourceUri(challenge.resourceUri, MAX_URI_BYTES),
         createMissingAta: !ataExists && createMissingAta,
         mint: policyTokenMint,
+        whitelistEntry: resolvedWhitelistEntry,
       });
       signature = txResult.signature;
     } catch (err: unknown) {

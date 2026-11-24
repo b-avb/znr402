@@ -59,6 +59,8 @@ const FALLBACK_AEGIS_ERRORS: Readonly<Record<number, string>> = {
   6022: "InvalidTokenAccount",
   6023: "InvalidTokenAccountOwner",
   6024: "InvalidQuarantineRequestId",
+  6025: "QuarantineNotResolved",
+  6026: "WhitelistVaultMismatch",
 };
 
 function buildIdlErrorMap(): Map<number, { name: string; msg?: string }> {
@@ -504,6 +506,7 @@ export class AnchorAegisProgramAdapter implements Aegis402ProgramAdapter {
     resourceUri: string;
     createMissingAta?: boolean;
     mint?: PublicKey;
+    whitelistEntry?: PublicKey | null;
   }): Promise<{ signature: string }> {
     try {
       const signer = normalizeSigner(params.agentSigner);
@@ -527,6 +530,10 @@ export class AnchorAegisProgramAdapter implements Aegis402ProgramAdapter {
       );
       const mint =
         params.mint !== undefined ? toPublicKey(params.mint, "mint") : undefined;
+      const whitelistEntry =
+        params.whitelistEntry != null
+          ? toPublicKey(params.whitelistEntry, "whitelistEntry")
+          : null;
 
       const preInstructions = [];
       if (params.createMissingAta && mint) {
@@ -561,6 +568,7 @@ export class AnchorAegisProgramAdapter implements Aegis402ProgramAdapter {
           paymentReceipt,
           tokenProgram: TOKEN_PROGRAM_ID,
           systemProgram: SystemProgram.programId,
+          whitelistEntry,
         })
         .preInstructions(preInstructions)
         .signers([signer])

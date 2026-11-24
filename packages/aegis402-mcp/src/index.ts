@@ -14,6 +14,7 @@ export {
   deriveQuarantinePda,
   deriveReceiptPda,
   deriveVaultAddresses,
+  deriveWhitelistEntryPda,
   formatTokenUnits,
   parseU64,
   publicKeysEqual,

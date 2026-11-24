@@ -318,7 +318,10 @@ export class MockAegisProgramAdapter implements Aegis402ProgramAdapter {
         vector: "program",
       });
     }
-    if (!policy.whitelist.some((w) => w.equals(params.recipient))) {
+    const hasWhitelistPda =
+      params.whitelistEntry != null &&
+      this.existingAccounts.has(params.whitelistEntry.toBase58());
+    if (!hasWhitelistPda && !policy.whitelist.some((w) => w.equals(params.recipient))) {
       throw new AegisOnChainError({
         errorCode: "RecipientNotWhitelisted",
         errorNumber: 6008,

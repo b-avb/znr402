@@ -14,11 +14,107 @@ export type Aegis402 = {
   },
   "instructions": [
     {
-      "name": "createQuarantineRequest",
-      "docs": [
-        "Places an out-of-policy or unwhitelisted transfer into an on-chain Quarantine PDA",
-        "WITHOUT moving any funds, triggering Out-of-Band human cryptographic review."
+      "name": "addWhitelistEntry",
+      "discriminator": [
+        150,
+        200,
+        2,
+        55,
+        226,
+        43,
+        50,
+        203
       ],
+      "accounts": [
+        {
+          "name": "owner",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "vaultPolicy"
+          ]
+        },
+        {
+          "name": "vaultPolicy"
+        },
+        {
+          "name": "whitelistEntry",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  119,
+                  104,
+                  105,
+                  116,
+                  101,
+                  108,
+                  105,
+                  115,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "vaultPolicy"
+              },
+              {
+                "kind": "arg",
+                "path": "recipient"
+              }
+            ]
+          }
+        },
+        {
+          "name": "systemProgram",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "recipient",
+          "type": "pubkey"
+        }
+      ]
+    },
+    {
+      "name": "closeQuarantine",
+      "discriminator": [
+        102,
+        168,
+        125,
+        111,
+        114,
+        64,
+        118,
+        95
+      ],
+      "accounts": [
+        {
+          "name": "owner",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "vaultPolicy"
+          ]
+        },
+        {
+          "name": "vaultPolicy",
+          "relations": [
+            "quarantineRequest"
+          ]
+        },
+        {
+          "name": "quarantineRequest",
+          "writable": true
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "createQuarantineRequest",
       "discriminator": [
         63,
         196,
@@ -104,16 +200,6 @@ export type Aegis402 = {
     },
     {
       "name": "executeX402Payment",
-      "docs": [
-        "Executes an autonomous x402 payment from the off-curve PDA vault.",
-        "Signed ONLY by `agent_signer` (zero human popup), enforced deterministically by Solana validators:",
-        "1. Vault must not be frozen.",
-        "2. `agent_signer` must match the authorized delegate.",
-        "3. `amount` must not exceed `max_per_tx`.",
-        "4. `recipient` must be in `whitelist` and own `destination_token_account`.",
-        "5. Rolling 24h spend (`Clock`) must not exceed `daily_cap`.",
-        "Writes an immutable `PaymentReceipt` PDA preventing invoice replay attacks."
-      ],
       "discriminator": [
         121,
         36,
@@ -132,7 +218,10 @@ export type Aegis402 = {
         },
         {
           "name": "vaultPolicy",
-          "writable": true
+          "writable": true,
+          "relations": [
+            "whitelistEntry"
+          ]
         },
         {
           "name": "vaultAuthority",
@@ -170,7 +259,10 @@ export type Aegis402 = {
           "writable": true
         },
         {
-          "name": "recipient"
+          "name": "recipient",
+          "docs": [
+            "and against `destination_token_account.owner`."
+          ]
         },
         {
           "name": "destinationTokenAccount",
@@ -216,6 +308,40 @@ export type Aegis402 = {
         {
           "name": "systemProgram",
           "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "whitelistEntry",
+          "docs": [
+            "Optional scalable `WhitelistEntry` PDA (`O(1)` lookup, unlimited recipients).",
+            "When omitted, falls back to the legacy inline `vault_policy.whitelist` Vec."
+          ],
+          "optional": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  119,
+                  104,
+                  105,
+                  116,
+                  101,
+                  108,
+                  105,
+                  115,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "vaultPolicy"
+              },
+              {
+                "kind": "account",
+                "path": "recipient"
+              }
+            ]
+          }
         }
       ],
       "args": [
@@ -240,11 +366,6 @@ export type Aegis402 = {
     },
     {
       "name": "initializeVault",
-      "docs": [
-        "Initializes a non-custodial Aegis402 policy account and an off-curve SPL Token vault.",
-        "No private key exists on the Ed25519 curve for `vault_authority`; only this Rust",
-        "program can sign outbound transfers after deterministic validator checks pass."
-      ],
       "discriminator": [
         48,
         191,
@@ -396,11 +517,41 @@ export type Aegis402 = {
       ]
     },
     {
-      "name": "resolveQuarantine",
-      "docs": [
-        "Out-of-Band resolution by the isolated human `owner` key (immune to Self-Approval Bypass).",
-        "Either approves and releases the quarantined payment, or rejects and optionally freezes the agent."
+      "name": "removeWhitelistEntry",
+      "discriminator": [
+        134,
+        164,
+        192,
+        96,
+        65,
+        236,
+        254,
+        209
       ],
+      "accounts": [
+        {
+          "name": "owner",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "vaultPolicy"
+          ]
+        },
+        {
+          "name": "vaultPolicy",
+          "relations": [
+            "whitelistEntry"
+          ]
+        },
+        {
+          "name": "whitelistEntry",
+          "writable": true
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "resolveQuarantine",
       "discriminator": [
         40,
         110,
@@ -491,10 +642,6 @@ export type Aegis402 = {
     },
     {
       "name": "setFreeze",
-      "docs": [
-        "Emergency kill-switch to freeze or unfreeze all autonomous agent activity.",
-        "Strictly requires the isolated human `owner` signature."
-      ],
       "discriminator": [
         202,
         80,
@@ -527,10 +674,6 @@ export type Aegis402 = {
     },
     {
       "name": "updatePolicy",
-      "docs": [
-        "Updates agent key, spending caps, or destination allowlist.",
-        "Strictly requires the isolated human `owner` cryptographic signature."
-      ],
       "discriminator": [
         212,
         245,
@@ -577,9 +720,6 @@ export type Aegis402 = {
     },
     {
       "name": "withdrawOwner",
-      "docs": [
-        "Non-custodial owner withdrawal: allows the human owner to withdraw any or all funds anytime."
-      ],
       "discriminator": [
         229,
         130,
@@ -692,6 +832,19 @@ export type Aegis402 = {
         116,
         98
       ]
+    },
+    {
+      "name": "whitelistEntry",
+      "discriminator": [
+        51,
+        70,
+        173,
+        81,
+        219,
+        192,
+        234,
+        62
+      ]
     }
   ],
   "events": [
@@ -719,6 +872,19 @@ export type Aegis402 = {
         236,
         245,
         161
+      ]
+    },
+    {
+      "name": "quarantineClosed",
+      "discriminator": [
+        190,
+        95,
+        78,
+        38,
+        164,
+        149,
+        110,
+        190
       ]
     },
     {
@@ -771,6 +937,32 @@ export type Aegis402 = {
         71,
         3,
         75
+      ]
+    },
+    {
+      "name": "whitelistEntryAdded",
+      "discriminator": [
+        211,
+        222,
+        181,
+        247,
+        213,
+        104,
+        195,
+        55
+      ]
+    },
+    {
+      "name": "whitelistEntryRemoved",
+      "discriminator": [
+        201,
+        49,
+        12,
+        250,
+        229,
+        150,
+        219,
+        181
       ]
     },
     {
@@ -912,6 +1104,16 @@ export type Aegis402 = {
       "code": 6024,
       "name": "invalidQuarantineRequestId",
       "msg": "Quarantine request_id must equal vault_policy.quarantine_count + 1."
+    },
+    {
+      "code": 6025,
+      "name": "quarantineNotResolved",
+      "msg": "Quarantine request must be resolved before it can be closed."
+    },
+    {
+      "code": 6026,
+      "name": "whitelistVaultMismatch",
+      "msg": "Whitelist entry does not belong to this vault policy."
     }
   ],
   "types": [
@@ -1016,6 +1218,34 @@ export type Aegis402 = {
           {
             "name": "dailyCap",
             "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "quarantineClosed",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "vaultPolicy",
+            "type": "pubkey"
+          },
+          {
+            "name": "owner",
+            "type": "pubkey"
+          },
+          {
+            "name": "quarantineRequest",
+            "type": "pubkey"
+          },
+          {
+            "name": "requestId",
+            "type": "u64"
+          },
+          {
+            "name": "timestamp",
+            "type": "i64"
           }
         ]
       }
@@ -1284,6 +1514,86 @@ export type Aegis402 = {
           {
             "name": "authorityBump",
             "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "whitelistEntry",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "vaultPolicy",
+            "type": "pubkey"
+          },
+          {
+            "name": "recipient",
+            "type": "pubkey"
+          },
+          {
+            "name": "addedAt",
+            "type": "i64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "whitelistEntryAdded",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "vaultPolicy",
+            "type": "pubkey"
+          },
+          {
+            "name": "owner",
+            "type": "pubkey"
+          },
+          {
+            "name": "recipient",
+            "type": "pubkey"
+          },
+          {
+            "name": "whitelistEntry",
+            "type": "pubkey"
+          },
+          {
+            "name": "timestamp",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "whitelistEntryRemoved",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "vaultPolicy",
+            "type": "pubkey"
+          },
+          {
+            "name": "owner",
+            "type": "pubkey"
+          },
+          {
+            "name": "recipient",
+            "type": "pubkey"
+          },
+          {
+            "name": "whitelistEntry",
+            "type": "pubkey"
+          },
+          {
+            "name": "timestamp",
+            "type": "i64"
           }
         ]
       }

@@ -24,7 +24,7 @@ pub struct InitializeVault<'info> {
         seeds = [SEED_VAULT_POLICY, owner.key().as_ref(), vault_name.as_bytes()],
         bump
     )]
-    pub vault_policy: Account<'info, VaultPolicy>,
+    pub vault_policy: Box<Account<'info, VaultPolicy>>,
 
     /// CHECK: Off-curve PDA that acts exclusively as SPL token authority via invoke_signed.
     #[account(
@@ -41,7 +41,7 @@ pub struct InitializeVault<'info> {
         token::mint = token_mint,
         token::authority = vault_authority
     )]
-    pub vault_token_account: Account<'info, TokenAccount>,
+    pub vault_token_account: Box<Account<'info, TokenAccount>>,
 
     pub token_program: Program<'info, Token>,
     pub system_program: Program<'info, System>,

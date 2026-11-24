@@ -396,4 +396,42 @@ describe("Aegis402Client", () => {
     expect(quarantined.proposedRecipient).toBe(attacker.publicKey.toBase58());
     expect(quarantined.tokensMoved).toBe("0");
   });
+
+  it("settles x402 payments when recipient is authorized via scalable WhitelistEntry PDA", async () => {
+    const pdaMerchant = Keypair.generate();
+    const { client, derived } = createFreshClient();
+    const pdaMerchantAta = getAssociatedTokenAddressSync(
+      mint,
+      pdaMerchant.publicKey,
+      false,
+      TOKEN_PROGRAM_ID,
+    );
+    adapter.seedTokenAccount({
+      address: pdaMerchantAta,
+      owner: pdaMerchant.publicKey,
+      mint,
+      amount: 0n,
+    });
+
+    const whitelistEntryPda = Aegis402Client.deriveWhitelistEntryPda(
+      derived.vaultPolicy,
+      pdaMerchant.publicKey,
+    ).address;
+    adapter.seedExistingAddress(whitelistEntryPda);
+
+    const pdaServer = await startTestX402Server({
+      adapter,
+      mint,
+      merchant: pdaMerchant.publicKey,
+      attacker: attacker.publicKey,
+    });
+    try {
+      const result = await client.fetchWithAegis402(`${pdaServer.baseUrl}/alpha-feed`);
+      expect(result.outcome).toBe("settled");
+      expect(result.ok).toBe(true);
+      expect(result.settlement?.recipient).toBe(pdaMerchant.publicKey.toBase58());
+    } finally {
+      await pdaServer.close();
+    }
+  });
 });

@@ -97,6 +97,14 @@ export const AEGIS_ERROR_TABLE: Record<number, { name: string; msg: string }> = 
     name: "InvalidQuarantineRequestId",
     msg: "Quarantine request_id must equal vault_policy.quarantine_count + 1.",
   },
+  6025: {
+    name: "QuarantineNotResolved",
+    msg: "Quarantine request must be resolved before it can be closed.",
+  },
+  6026: {
+    name: "WhitelistVaultMismatch",
+    msg: "Whitelist entry does not belong to this vault policy.",
+  },
 };
 
 const BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
@@ -1619,7 +1627,19 @@ export class SolanaRpcTestHarness {
       if (amount > policy.maxPerTx) {
         this.anchorFail(ixIdx, programId, ixName, 6007);
       }
-      if (!policy.whitelist.some((w) => w.equals(recipientPk))) {
+      const whitelistEntryPk = accounts[9];
+      let hasWhitelistPda = false;
+      if (whitelistEntryPk && !whitelistEntryPk.equals(programId)) {
+        const wlAcc = store.get(whitelistEntryPk.toBase58());
+        const [expectedWlPda] = PublicKey.findProgramAddressSync(
+          [Buffer.from("whitelist"), policyPk.toBuffer(), recipientPk.toBuffer()],
+          programId
+        );
+        if (wlAcc && wlAcc.owner.equals(programId) && whitelistEntryPk.equals(expectedWlPda)) {
+          hasWhitelistPda = true;
+        }
+      }
+      if (!hasWhitelistPda && !policy.whitelist.some((w) => w.equals(recipientPk))) {
         this.anchorFail(ixIdx, programId, ixName, 6008);
       }
 

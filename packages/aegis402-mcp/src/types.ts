@@ -18,6 +18,7 @@ export const AEGIS_SEEDS = {
   VAULT_TOKENS: "vault_tokens",
   X402_RECEIPT: "x402_receipt",
   QUARANTINE: "quarantine",
+  WHITELIST: "whitelist",
 } as const;
 
 export type AegisMode = "enforce" | "auto-quarantine" | "red-team";
@@ -296,6 +297,7 @@ export interface Aegis402ProgramAdapter {
     resourceUri: string;
     createMissingAta?: boolean;
     mint?: PublicKey;
+    whitelistEntry?: PublicKey | null;
   }): Promise<{ signature: string }>;
   createQuarantineRequest(params: {
     agentSigner: Keypair;

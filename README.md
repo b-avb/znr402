@@ -51,40 +51,49 @@ flowchart LR
 ```text
 aegis402/
 ├── anchor/                     # Solana Rust smart contract & adversarial test suite
-│   ├── programs/aegis402/      # 7-instruction Anchor 0.30 PDA firewall & x402 adapter
-│   └── tests/aegis402.ts       # End-to-end exploit & settlement verification suite
-├── packages/aegis402-mcp/      # TypeScript x402 CPI SDK & Model Context Protocol server
+│   ├── programs/aegis402/      # 10-instruction Anchor 0.30 PDA firewall & x402 adapter
+│   └── tests/aegis402.ts       # 18-test exploit, audit hardening & settlement suite
+├── packages/aegis402-mcp/      # TypeScript x402 CPI SDK & Model Context Protocol (MCP) server
+├── tests/e2e/                  # 104-test opaque-box E2E harness across SDK & MCP stdio
 └── web/                        # Next.js SOC Dashboard, Pollar onboarding & Live Red-Team Arena
 ```
 
 ---
 
-## Adversarial Security Matrix (Verified in `anchor test`)
+## Adversarial Security Matrix (Verified in `anchor test` — 18/18 Passing)
 
 | Attack Vector | Adversary Capability | Validator Outcome | Error / Proof |
 | :--- | :--- | :--- | :--- |
-| **Legitimate `x402` API Call** | `agent_signer` pays `2.00 dUSDC` to allowlisted merchant | **Settled (~400ms)** | Creates `PaymentReceipt` PDA |
+| **Legitimate `x402` API Call** | `agent_signer` pays `2.00 dUSDC` to allowlisted merchant (inline or `O(1)` `WhitelistEntry` PDA) | **Settled (~400ms)** | Creates `PaymentReceipt` PDA |
 | **Invoice Replay Attack** | Re-submits settled `invoice_hash` | **Blocked on-chain** | PDA `already in use` |
 | **Stolen `.env` Direct Bypass** | Attacker signs raw `spl_token::transfer` (`98.00 dUSDC`) | **Blocked on-chain** | `TokenError::OwnerMismatch` (`0x4`) |
 | **Indirect Prompt Injection Drain** | Hijacked LLM requests `98.00 dUSDC` single transfer | **Blocked on-chain** | `AegisError::ExceedsMaxPerTx` |
 | **Exfiltration to Rogue Wallet** | Hijacked LLM sends `4.00 dUSDC` (`<= max_per_tx`) to attacker | **Blocked on-chain** | `AegisError::RecipientNotWhitelisted` |
 | **Split-Transaction Drain Loop** | Hijacked LLM loops small transfers past 24h budget | **Blocked on-chain** | `AegisError::ExceedsDailyCap` |
 | **Self-Approval Escalation** | Compromised `agent_signer` calls `update_policy` or `resolve_quarantine` | **Blocked on-chain** | `AegisError::UnauthorizedOwner` |
-| **Emergency Kill-Switch** | Isolated `owner` rejects quarantine with `freeze_agent_on_reject = true` | **Agent Frozen** | `AegisError::VaultFrozen` (`owner` withdraws safely) |
+| **Emergency Kill-Switch** | Isolated `owner` rejects quarantine with `freeze_agent_on_reject = true` (even if attacker lacks ATA) | **Agent Frozen** | `AegisError::VaultFrozen` (`owner` withdraws & reclaims rent) |
 
 ---
 
-## Quickstart (Anchor Program & Adversarial Tests)
+## Quickstart (Anchor Program, MCP Server & Security Suites)
 
 ### Prerequisites
-- Rust `1.75+`, Solana CLI `1.18+`, Anchor CLI `0.30.0`, Node.js `20+`
+- Rust `1.75+`, Solana CLI `1.18+`, Anchor CLI `0.30.0`, Node.js `20+`, `pnpm` `9+`
 
-### Build & Run Security Suite
+### 1. Build & Run On-Chain Adversarial Suite (`18/18` tests)
 ```bash
 cd anchor
 npm install --legacy-peer-deps
 anchor build
 anchor test
+```
+
+### 2. Build & Test `@aegis402/mcp` SDK + MCP Server (`26/26` unit + `104/104` E2E)
+```bash
+pnpm install
+pnpm --filter @aegis402/mcp build
+pnpm --filter @aegis402/mcp test
+npm --prefix tests/e2e test
 ```
 
 ---
