@@ -566,3 +566,986 @@ describe("aegis402 — On-Chain Rust PDA Firewall & x402 Adversarial Suite", () 
     expect(Number(attackerAccAfter.amount)).to.equal(0);
   });
 });
+
+describe("aegis402 — Phase 1 Audit Hardening & Edge-Case Suite", () => {
+  const provider = anchor.AnchorProvider.env();
+  anchor.setProvider(provider);
+
+  const program = new Program<Aegis402>(idl as unknown as Aegis402, provider);
+  const connection = provider.connection;
+  const payer = (provider.wallet as anchor.Wallet).payer;
+
+  const owner = Keypair.generate();
+  const agentSigner = Keypair.generate();
+  const rotatedAgentSigner = Keypair.generate();
+  const merchant = Keypair.generate();
+  const nonOwner = Keypair.generate();
+
+  const vaultName = "audit-agent-02";
+  const DECIMALS = 6;
+  const ONE_USDC = 1_000_000;
+  const MAX_PER_TX = 5 * ONE_USDC;
+  const DAILY_CAP = 20 * ONE_USDC;
+  const INITIAL_FUNDING = 100 * ONE_USDC;
+
+  let usdcMint: PublicKey;
+  let otherMint: PublicKey;
+  let ownerTokenAccount: PublicKey;
+  let merchantTokenAccount: PublicKey;
+  let nonOwnerTokenAccount: PublicKey;
+  let otherMintTokenAccount: PublicKey;
+
+  let vaultPolicyPda: PublicKey;
+  let vaultAuthorityPda: PublicKey;
+  let vaultTokenAccountPda: PublicKey;
+
+  before(async () => {
+    const fundTx = new Transaction().add(
+      SystemProgram.transfer({
+        fromPubkey: payer.publicKey,
+        toPubkey: owner.publicKey,
+        lamports: 0.25 * LAMPORTS_PER_SOL,
+      }),
+      SystemProgram.transfer({
+        fromPubkey: payer.publicKey,
+        toPubkey: agentSigner.publicKey,
+        lamports: 0.25 * LAMPORTS_PER_SOL,
+      }),
+      SystemProgram.transfer({
+        fromPubkey: payer.publicKey,
+        toPubkey: rotatedAgentSigner.publicKey,
+        lamports: 0.25 * LAMPORTS_PER_SOL,
+      }),
+      SystemProgram.transfer({
+        fromPubkey: payer.publicKey,
+        toPubkey: nonOwner.publicKey,
+        lamports: 0.1 * LAMPORTS_PER_SOL,
+      })
+    );
+    await sendAndConfirmTransaction(connection, fundTx, [payer]);
+
+    usdcMint = await createMint(
+      connection,
+      payer,
+      payer.publicKey,
+      null,
+      DECIMALS
+    );
+    otherMint = await createMint(
+      connection,
+      payer,
+      payer.publicKey,
+      null,
+      DECIMALS
+    );
+
+    ownerTokenAccount = await createAccount(
+      connection,
+      payer,
+      usdcMint,
+      owner.publicKey
+    );
+    merchantTokenAccount = await createAccount(
+      connection,
+      payer,
+      usdcMint,
+      merchant.publicKey
+    );
+    nonOwnerTokenAccount = await createAccount(
+      connection,
+      payer,
+      usdcMint,
+      nonOwner.publicKey
+    );
+
+    [vaultPolicyPda] = PublicKey.findProgramAddressSync(
+      [
+        Buffer.from("vault_policy"),
+        owner.publicKey.toBuffer(),
+        Buffer.from(vaultName),
+      ],
+      program.programId
+    );
+    [vaultAuthorityPda] = PublicKey.findProgramAddressSync(
+      [Buffer.from("vault_authority"), vaultPolicyPda.toBuffer()],
+      program.programId
+    );
+    [vaultTokenAccountPda] = PublicKey.findProgramAddressSync(
+      [Buffer.from("vault_tokens"), vaultPolicyPda.toBuffer()],
+      program.programId
+    );
+
+    // Pre-include vaultAuthorityPda in whitelist so test 11 can verify SelfTransferNotAllowed
+    await program.methods
+      .initializeVault(
+        vaultName,
+        agentSigner.publicKey,
+        new BN(MAX_PER_TX),
+        new BN(DAILY_CAP),
+        [merchant.publicKey, vaultAuthorityPda]
+      )
+      .accountsStrict({
+        owner: owner.publicKey,
+        tokenMint: usdcMint,
+        vaultPolicy: vaultPolicyPda,
+        vaultAuthority: vaultAuthorityPda,
+        vaultTokenAccount: vaultTokenAccountPda,
+        tokenProgram: TOKEN_PROGRAM_ID,
+        systemProgram: SystemProgram.programId,
+        rent: SYSVAR_RENT_PUBKEY,
+      })
+      .signers([owner])
+      .rpc();
+
+    await mintTo(
+      connection,
+      payer,
+      usdcMint,
+      vaultTokenAccountPda,
+      payer,
+      INITIAL_FUNDING
+    );
+  });
+
+  it("8. [F1] Rejects quarantine for an uninitialized recipient wallet without requiring an ATA", async () => {
+    const uninitializedRecipient = Keypair.generate().publicKey;
+    const uninitializedAta = Keypair.generate().publicKey;
+    const requestId = new BN(1);
+    const [quarantinePda] = PublicKey.findProgramAddressSync(
+      [
+        Buffer.from("quarantine"),
+        vaultPolicyPda.toBuffer(),
+        requestId.toArrayLike(Buffer, "le", 8),
+      ],
+      program.programId
+    );
+
+    await program.methods
+      .createQuarantineRequest(
+        requestId,
+        new BN(15 * ONE_USDC),
+        sha256Bytes("f1-uninitialized-recipient-001"),
+        "Unwhitelisted wallet with no SPL token account"
+      )
+      .accountsStrict({
+        agentSigner: agentSigner.publicKey,
+        vaultPolicy: vaultPolicyPda,
+        proposedRecipient: uninitializedRecipient,
+        quarantineRequest: quarantinePda,
+        systemProgram: SystemProgram.programId,
+      })
+      .signers([agentSigner])
+      .rpc();
+
+    // Must succeed even though uninitializedAta has no on-chain TokenAccount
+    await program.methods
+      .resolveQuarantine(false, true)
+      .accountsStrict({
+        owner: owner.publicKey,
+        vaultPolicy: vaultPolicyPda,
+        vaultAuthority: vaultAuthorityPda,
+        vaultTokenAccount: vaultTokenAccountPda,
+        quarantineRequest: quarantinePda,
+        destinationTokenAccount: uninitializedAta,
+        tokenProgram: TOKEN_PROGRAM_ID,
+      })
+      .signers([owner])
+      .rpc();
+
+    const q = await program.account.quarantineRequest.fetch(quarantinePda);
+    expect(q.status).to.have.property("rejected");
+
+    const policy = await program.account.vaultPolicy.fetch(vaultPolicyPda);
+    expect(policy.isFrozen).to.equal(true);
+    expect(policy.quarantineCount.toNumber()).to.equal(1);
+
+    // Unfreeze vault for subsequent tests
+    await program.methods
+      .setFreeze(false)
+      .accountsStrict({
+        owner: owner.publicKey,
+        vaultPolicy: vaultPolicyPda,
+      })
+      .signers([owner])
+      .rpc();
+  });
+
+  it("9. [F1] Validates destinationTokenAccount strictly when approving quarantine and executes owner-override transfer", async () => {
+    const recipient = Keypair.generate();
+    const validRecipientAta = await createAccount(
+      connection,
+      payer,
+      usdcMint,
+      recipient.publicKey
+    );
+    otherMintTokenAccount = await createAccount(
+      connection,
+      payer,
+      otherMint,
+      recipient.publicKey
+    );
+
+    const requestId = new BN(2);
+    const [quarantinePda] = PublicKey.findProgramAddressSync(
+      [
+        Buffer.from("quarantine"),
+        vaultPolicyPda.toBuffer(),
+        requestId.toArrayLike(Buffer, "le", 8),
+      ],
+      program.programId
+    );
+    const overrideAmount = 15 * ONE_USDC; // Exceeds MAX_PER_TX (5 dUSDC) and recipient is unwhitelisted
+
+    await program.methods
+      .createQuarantineRequest(
+        requestId,
+        new BN(overrideAmount),
+        sha256Bytes("f1-approve-validation-002"),
+        "One-time out-of-policy vendor invoice"
+      )
+      .accountsStrict({
+        agentSigner: agentSigner.publicKey,
+        vaultPolicy: vaultPolicyPda,
+        proposedRecipient: recipient.publicKey,
+        quarantineRequest: quarantinePda,
+        systemProgram: SystemProgram.programId,
+      })
+      .signers([agentSigner])
+      .rpc();
+
+    // 9a. Uninitialized pubkey -> InvalidTokenAccountOwner
+    await expectAnchorError(
+      program.methods
+        .resolveQuarantine(true, false)
+        .accountsStrict({
+          owner: owner.publicKey,
+          vaultPolicy: vaultPolicyPda,
+          vaultAuthority: vaultAuthorityPda,
+          vaultTokenAccount: vaultTokenAccountPda,
+          quarantineRequest: quarantinePda,
+          destinationTokenAccount: Keypair.generate().publicKey,
+          tokenProgram: TOKEN_PROGRAM_ID,
+        })
+        .signers([owner])
+        .rpc(),
+      "InvalidTokenAccountOwner"
+    );
+
+    // 9b. SPL-owned Mint account (not a TokenAccount) -> InvalidTokenAccount
+    await expectAnchorError(
+      program.methods
+        .resolveQuarantine(true, false)
+        .accountsStrict({
+          owner: owner.publicKey,
+          vaultPolicy: vaultPolicyPda,
+          vaultAuthority: vaultAuthorityPda,
+          vaultTokenAccount: vaultTokenAccountPda,
+          quarantineRequest: quarantinePda,
+          destinationTokenAccount: usdcMint,
+          tokenProgram: TOKEN_PROGRAM_ID,
+        })
+        .signers([owner])
+        .rpc(),
+      "InvalidTokenAccount"
+    );
+
+    // 9c. Wrong mint -> MintMismatch
+    await expectAnchorError(
+      program.methods
+        .resolveQuarantine(true, false)
+        .accountsStrict({
+          owner: owner.publicKey,
+          vaultPolicy: vaultPolicyPda,
+          vaultAuthority: vaultAuthorityPda,
+          vaultTokenAccount: vaultTokenAccountPda,
+          quarantineRequest: quarantinePda,
+          destinationTokenAccount: otherMintTokenAccount,
+          tokenProgram: TOKEN_PROGRAM_ID,
+        })
+        .signers([owner])
+        .rpc(),
+      "MintMismatch"
+    );
+
+    // 9d. Wrong owner -> DestinationOwnerMismatch
+    await expectAnchorError(
+      program.methods
+        .resolveQuarantine(true, false)
+        .accountsStrict({
+          owner: owner.publicKey,
+          vaultPolicy: vaultPolicyPda,
+          vaultAuthority: vaultAuthorityPda,
+          vaultTokenAccount: vaultTokenAccountPda,
+          quarantineRequest: quarantinePda,
+          destinationTokenAccount: merchantTokenAccount,
+          tokenProgram: TOKEN_PROGRAM_ID,
+        })
+        .signers([owner])
+        .rpc(),
+      "DestinationOwnerMismatch"
+    );
+
+    // 9e. Vault token account self-transfer -> SelfTransferNotAllowed
+    await expectAnchorError(
+      program.methods
+        .resolveQuarantine(true, false)
+        .accountsStrict({
+          owner: owner.publicKey,
+          vaultPolicy: vaultPolicyPda,
+          vaultAuthority: vaultAuthorityPda,
+          vaultTokenAccount: vaultTokenAccountPda,
+          quarantineRequest: quarantinePda,
+          destinationTokenAccount: vaultTokenAccountPda,
+          tokenProgram: TOKEN_PROGRAM_ID,
+        })
+        .signers([owner])
+        .rpc(),
+      "SelfTransferNotAllowed"
+    );
+
+    // 9f. Valid destination ATA -> succeeds as owner override without consuming daily spentInWindow
+    const vaultBefore = await getAccount(connection, vaultTokenAccountPda);
+    await program.methods
+      .resolveQuarantine(true, false)
+      .accountsStrict({
+        owner: owner.publicKey,
+        vaultPolicy: vaultPolicyPda,
+        vaultAuthority: vaultAuthorityPda,
+        vaultTokenAccount: vaultTokenAccountPda,
+        quarantineRequest: quarantinePda,
+        destinationTokenAccount: validRecipientAta,
+        tokenProgram: TOKEN_PROGRAM_ID,
+      })
+      .signers([owner])
+      .rpc();
+
+    const recipientAcc = await getAccount(connection, validRecipientAta);
+    const vaultAfter = await getAccount(connection, vaultTokenAccountPda);
+    const policyAfter = await program.account.vaultPolicy.fetch(vaultPolicyPda);
+    const qAfter = await program.account.quarantineRequest.fetch(quarantinePda);
+
+    expect(Number(recipientAcc.amount)).to.equal(overrideAmount);
+    expect(Number(vaultAfter.amount)).to.equal(
+      Number(vaultBefore.amount) - overrideAmount
+    );
+    expect(policyAfter.totalSettled.toNumber()).to.equal(overrideAmount);
+    expect(policyAfter.spentInWindow.toNumber()).to.equal(0);
+    expect(qAfter.status).to.have.property("approved");
+  });
+
+  it("10. Prevents double-resolution of approved and rejected quarantine requests", async () => {
+    const [q1Pda] = PublicKey.findProgramAddressSync(
+      [
+        Buffer.from("quarantine"),
+        vaultPolicyPda.toBuffer(),
+        new BN(1).toArrayLike(Buffer, "le", 8),
+      ],
+      program.programId
+    );
+    const [q2Pda] = PublicKey.findProgramAddressSync(
+      [
+        Buffer.from("quarantine"),
+        vaultPolicyPda.toBuffer(),
+        new BN(2).toArrayLike(Buffer, "le", 8),
+      ],
+      program.programId
+    );
+
+    await expectAnchorError(
+      program.methods
+        .resolveQuarantine(false, false)
+        .accountsStrict({
+          owner: owner.publicKey,
+          vaultPolicy: vaultPolicyPda,
+          vaultAuthority: vaultAuthorityPda,
+          vaultTokenAccount: vaultTokenAccountPda,
+          quarantineRequest: q1Pda,
+          destinationTokenAccount: merchantTokenAccount,
+          tokenProgram: TOKEN_PROGRAM_ID,
+        })
+        .signers([owner])
+        .rpc(),
+      "QuarantineAlreadyResolved"
+    );
+
+    await expectAnchorError(
+      program.methods
+        .resolveQuarantine(true, false)
+        .accountsStrict({
+          owner: owner.publicKey,
+          vaultPolicy: vaultPolicyPda,
+          vaultAuthority: vaultAuthorityPda,
+          vaultTokenAccount: vaultTokenAccountPda,
+          quarantineRequest: q2Pda,
+          destinationTokenAccount: merchantTokenAccount,
+          tokenProgram: TOKEN_PROGRAM_ID,
+        })
+        .signers([owner])
+        .rpc(),
+      "QuarantineAlreadyResolved"
+    );
+  });
+
+  it("11. [F2] Blocks self-transfer to vaultTokenAccount in execute_x402_payment", async () => {
+    const invoiceHash = sha256Bytes("f2-self-transfer-attack");
+    const [receiptPda] = PublicKey.findProgramAddressSync(
+      [
+        Buffer.from("x402_receipt"),
+        vaultPolicyPda.toBuffer(),
+        Buffer.from(invoiceHash),
+      ],
+      program.programId
+    );
+
+    await expectAnchorError(
+      program.methods
+        .executeX402Payment(
+          new BN(ONE_USDC),
+          invoiceHash,
+          "https://api.merchant.dev/v1/self-transfer"
+        )
+        .accountsStrict({
+          agentSigner: agentSigner.publicKey,
+          vaultPolicy: vaultPolicyPda,
+          vaultAuthority: vaultAuthorityPda,
+          vaultTokenAccount: vaultTokenAccountPda,
+          recipient: vaultAuthorityPda,
+          destinationTokenAccount: vaultTokenAccountPda,
+          paymentReceipt: receiptPda,
+          tokenProgram: TOKEN_PROGRAM_ID,
+          systemProgram: SystemProgram.programId,
+        })
+        .signers([agentSigner])
+        .rpc(),
+      "SelfTransferNotAllowed"
+    );
+  });
+
+  it("12. [F2] Rejects Pubkey::default() agent/whitelist entries and duplicate whitelist entries", async () => {
+    const badVaultName = "bad-policy-test";
+    const [badPolicyPda] = PublicKey.findProgramAddressSync(
+      [
+        Buffer.from("vault_policy"),
+        owner.publicKey.toBuffer(),
+        Buffer.from(badVaultName),
+      ],
+      program.programId
+    );
+    const [badAuthorityPda] = PublicKey.findProgramAddressSync(
+      [Buffer.from("vault_authority"), badPolicyPda.toBuffer()],
+      program.programId
+    );
+    const [badVaultTokensPda] = PublicKey.findProgramAddressSync(
+      [Buffer.from("vault_tokens"), badPolicyPda.toBuffer()],
+      program.programId
+    );
+
+    await expectAnchorError(
+      program.methods
+        .initializeVault(
+          badVaultName,
+          PublicKey.default,
+          new BN(MAX_PER_TX),
+          new BN(DAILY_CAP),
+          [merchant.publicKey]
+        )
+        .accountsStrict({
+          owner: owner.publicKey,
+          tokenMint: usdcMint,
+          vaultPolicy: badPolicyPda,
+          vaultAuthority: badAuthorityPda,
+          vaultTokenAccount: badVaultTokensPda,
+          tokenProgram: TOKEN_PROGRAM_ID,
+          systemProgram: SystemProgram.programId,
+          rent: SYSVAR_RENT_PUBKEY,
+        })
+        .signers([owner])
+        .rpc(),
+      "InvalidAgentSigner"
+    );
+
+    await expectAnchorError(
+      program.methods
+        .updatePolicy(
+          agentSigner.publicKey,
+          new BN(MAX_PER_TX),
+          new BN(DAILY_CAP),
+          [PublicKey.default]
+        )
+        .accountsStrict({
+          owner: owner.publicKey,
+          vaultPolicy: vaultPolicyPda,
+        })
+        .signers([owner])
+        .rpc(),
+      "InvalidWhitelistEntry"
+    );
+
+    await expectAnchorError(
+      program.methods
+        .updatePolicy(
+          agentSigner.publicKey,
+          new BN(MAX_PER_TX),
+          new BN(DAILY_CAP),
+          [merchant.publicKey, merchant.publicKey]
+        )
+        .accountsStrict({
+          owner: owner.publicKey,
+          vaultPolicy: vaultPolicyPda,
+        })
+        .signers([owner])
+        .rpc(),
+      "DuplicateWhitelistEntry"
+    );
+  });
+
+  it("13. Enforces set_freeze authorization and toggle semantics", async () => {
+    await expectAnchorError(
+      program.methods
+        .setFreeze(true)
+        .accountsStrict({
+          owner: nonOwner.publicKey,
+          vaultPolicy: vaultPolicyPda,
+        })
+        .signers([nonOwner])
+        .rpc(),
+      "UnauthorizedOwner"
+    );
+
+    await program.methods
+      .setFreeze(true)
+      .accountsStrict({
+        owner: owner.publicKey,
+        vaultPolicy: vaultPolicyPda,
+      })
+      .signers([owner])
+      .rpc();
+
+    const blockedHash = sha256Bytes("freeze-toggle-blocked");
+    const [blockedReceipt] = PublicKey.findProgramAddressSync(
+      [
+        Buffer.from("x402_receipt"),
+        vaultPolicyPda.toBuffer(),
+        Buffer.from(blockedHash),
+      ],
+      program.programId
+    );
+    await expectAnchorError(
+      program.methods
+        .executeX402Payment(
+          new BN(ONE_USDC),
+          blockedHash,
+          "https://api.merchant.dev/v1/frozen"
+        )
+        .accountsStrict({
+          agentSigner: agentSigner.publicKey,
+          vaultPolicy: vaultPolicyPda,
+          vaultAuthority: vaultAuthorityPda,
+          vaultTokenAccount: vaultTokenAccountPda,
+          recipient: merchant.publicKey,
+          destinationTokenAccount: merchantTokenAccount,
+          paymentReceipt: blockedReceipt,
+          tokenProgram: TOKEN_PROGRAM_ID,
+          systemProgram: SystemProgram.programId,
+        })
+        .signers([agentSigner])
+        .rpc(),
+      "VaultFrozen"
+    );
+
+    await program.methods
+      .setFreeze(false)
+      .accountsStrict({
+        owner: owner.publicKey,
+        vaultPolicy: vaultPolicyPda,
+      })
+      .signers([owner])
+      .rpc();
+
+    await program.methods
+      .executeX402Payment(
+        new BN(ONE_USDC),
+        blockedHash,
+        "https://api.merchant.dev/v1/unfrozen"
+      )
+      .accountsStrict({
+        agentSigner: agentSigner.publicKey,
+        vaultPolicy: vaultPolicyPda,
+        vaultAuthority: vaultAuthorityPda,
+        vaultTokenAccount: vaultTokenAccountPda,
+        recipient: merchant.publicKey,
+        destinationTokenAccount: merchantTokenAccount,
+        paymentReceipt: blockedReceipt,
+        tokenProgram: TOKEN_PROGRAM_ID,
+        systemProgram: SystemProgram.programId,
+      })
+      .signers([agentSigner])
+      .rpc();
+  });
+
+  it("14. Validates input bounds, authorization boundaries, and sequential quarantine requestId", async () => {
+    // Empty vault name -> InvalidVaultName
+    const [emptyNamePolicy] = PublicKey.findProgramAddressSync(
+      [Buffer.from("vault_policy"), owner.publicKey.toBuffer(), Buffer.from("")],
+      program.programId
+    );
+    const [emptyAuth] = PublicKey.findProgramAddressSync(
+      [Buffer.from("vault_authority"), emptyNamePolicy.toBuffer()],
+      program.programId
+    );
+    const [emptyTokens] = PublicKey.findProgramAddressSync(
+      [Buffer.from("vault_tokens"), emptyNamePolicy.toBuffer()],
+      program.programId
+    );
+    await expectAnchorError(
+      program.methods
+        .initializeVault(
+          "",
+          agentSigner.publicKey,
+          new BN(MAX_PER_TX),
+          new BN(DAILY_CAP),
+          [merchant.publicKey]
+        )
+        .accountsStrict({
+          owner: owner.publicKey,
+          tokenMint: usdcMint,
+          vaultPolicy: emptyNamePolicy,
+          vaultAuthority: emptyAuth,
+          vaultTokenAccount: emptyTokens,
+          tokenProgram: TOKEN_PROGRAM_ID,
+          systemProgram: SystemProgram.programId,
+          rent: SYSVAR_RENT_PUBKEY,
+        })
+        .signers([owner])
+        .rpc(),
+      "InvalidVaultName"
+    );
+
+    // Invalid limits -> InvalidLimitConfiguration
+    await expectAnchorError(
+      program.methods
+        .updatePolicy(
+          agentSigner.publicKey,
+          new BN(0),
+          new BN(DAILY_CAP),
+          [merchant.publicKey]
+        )
+        .accountsStrict({
+          owner: owner.publicKey,
+          vaultPolicy: vaultPolicyPda,
+        })
+        .signers([owner])
+        .rpc(),
+      "InvalidLimitConfiguration"
+    );
+
+    await expectAnchorError(
+      program.methods
+        .updatePolicy(
+          agentSigner.publicKey,
+          new BN(DAILY_CAP + 1),
+          new BN(DAILY_CAP),
+          [merchant.publicKey]
+        )
+        .accountsStrict({
+          owner: owner.publicKey,
+          vaultPolicy: vaultPolicyPda,
+        })
+        .signers([owner])
+        .rpc(),
+      "InvalidLimitConfiguration"
+    );
+
+    // WhitelistTooLarge (17 entries)
+    const tooManyKeys = Array.from({ length: 17 }, () => Keypair.generate().publicKey);
+    await expectAnchorError(
+      program.methods
+        .updatePolicy(
+          agentSigner.publicKey,
+          new BN(MAX_PER_TX),
+          new BN(DAILY_CAP),
+          tooManyKeys
+        )
+        .accountsStrict({
+          owner: owner.publicKey,
+          vaultPolicy: vaultPolicyPda,
+        })
+        .signers([owner])
+        .rpc(),
+      "WhitelistTooLarge"
+    );
+
+    // InvalidAmount (0) on executeX402Payment & createQuarantineRequest
+    const zeroHash = sha256Bytes("zero-amount-payment");
+    const [zeroReceipt] = PublicKey.findProgramAddressSync(
+      [Buffer.from("x402_receipt"), vaultPolicyPda.toBuffer(), Buffer.from(zeroHash)],
+      program.programId
+    );
+    await expectAnchorError(
+      program.methods
+        .executeX402Payment(new BN(0), zeroHash, "https://api.merchant.dev/v1/zero")
+        .accountsStrict({
+          agentSigner: agentSigner.publicKey,
+          vaultPolicy: vaultPolicyPda,
+          vaultAuthority: vaultAuthorityPda,
+          vaultTokenAccount: vaultTokenAccountPda,
+          recipient: merchant.publicKey,
+          destinationTokenAccount: merchantTokenAccount,
+          paymentReceipt: zeroReceipt,
+          tokenProgram: TOKEN_PROGRAM_ID,
+          systemProgram: SystemProgram.programId,
+        })
+        .signers([agentSigner])
+        .rpc(),
+      "InvalidAmount"
+    );
+
+    // UriTooLong (129 bytes)
+    const longUri = "https://api.merchant.dev/" + "a".repeat(104);
+    expect(Buffer.byteLength(longUri, "utf8")).to.equal(129);
+    await expectAnchorError(
+      program.methods
+        .executeX402Payment(new BN(ONE_USDC), zeroHash, longUri)
+        .accountsStrict({
+          agentSigner: agentSigner.publicKey,
+          vaultPolicy: vaultPolicyPda,
+          vaultAuthority: vaultAuthorityPda,
+          vaultTokenAccount: vaultTokenAccountPda,
+          recipient: merchant.publicKey,
+          destinationTokenAccount: merchantTokenAccount,
+          paymentReceipt: zeroReceipt,
+          tokenProgram: TOKEN_PROGRAM_ID,
+          systemProgram: SystemProgram.programId,
+        })
+        .signers([agentSigner])
+        .rpc(),
+      "UriTooLong"
+    );
+
+    // UnauthorizedAgent on executeX402Payment
+    await expectAnchorError(
+      program.methods
+        .executeX402Payment(
+          new BN(ONE_USDC),
+          zeroHash,
+          "https://api.merchant.dev/v1/ok"
+        )
+        .accountsStrict({
+          agentSigner: nonOwner.publicKey,
+          vaultPolicy: vaultPolicyPda,
+          vaultAuthority: vaultAuthorityPda,
+          vaultTokenAccount: vaultTokenAccountPda,
+          recipient: merchant.publicKey,
+          destinationTokenAccount: merchantTokenAccount,
+          paymentReceipt: zeroReceipt,
+          tokenProgram: TOKEN_PROGRAM_ID,
+          systemProgram: SystemProgram.programId,
+        })
+        .signers([nonOwner])
+        .rpc(),
+      "UnauthorizedAgent"
+    );
+
+    // ReasonTooLong (129 bytes) and InvalidQuarantineRequestId (out of order)
+    const nextRequestId = new BN(3);
+    const [q3Pda] = PublicKey.findProgramAddressSync(
+      [
+        Buffer.from("quarantine"),
+        vaultPolicyPda.toBuffer(),
+        nextRequestId.toArrayLike(Buffer, "le", 8),
+      ],
+      program.programId
+    );
+    await expectAnchorError(
+      program.methods
+        .createQuarantineRequest(
+          nextRequestId,
+          new BN(ONE_USDC),
+          sha256Bytes("reason-too-long"),
+          "r".repeat(129)
+        )
+        .accountsStrict({
+          agentSigner: agentSigner.publicKey,
+          vaultPolicy: vaultPolicyPda,
+          proposedRecipient: merchant.publicKey,
+          quarantineRequest: q3Pda,
+          systemProgram: SystemProgram.programId,
+        })
+        .signers([agentSigner])
+        .rpc(),
+      "ReasonTooLong"
+    );
+
+    const skippedId = new BN(99);
+    const [q99Pda] = PublicKey.findProgramAddressSync(
+      [
+        Buffer.from("quarantine"),
+        vaultPolicyPda.toBuffer(),
+        skippedId.toArrayLike(Buffer, "le", 8),
+      ],
+      program.programId
+    );
+    await expectAnchorError(
+      program.methods
+        .createQuarantineRequest(
+          skippedId,
+          new BN(ONE_USDC),
+          sha256Bytes("bad-request-id"),
+          "Skipped request id"
+        )
+        .accountsStrict({
+          agentSigner: agentSigner.publicKey,
+          vaultPolicy: vaultPolicyPda,
+          proposedRecipient: merchant.publicKey,
+          quarantineRequest: q99Pda,
+          systemProgram: SystemProgram.programId,
+        })
+        .signers([agentSigner])
+        .rpc(),
+      "InvalidQuarantineRequestId"
+    );
+  });
+
+  it("15. Supports agent_signer key rotation via update_policy", async () => {
+    await program.methods
+      .updatePolicy(
+        rotatedAgentSigner.publicKey,
+        new BN(MAX_PER_TX),
+        new BN(DAILY_CAP),
+        [merchant.publicKey]
+      )
+      .accountsStrict({
+        owner: owner.publicKey,
+        vaultPolicy: vaultPolicyPda,
+      })
+      .signers([owner])
+      .rpc();
+
+    const rotatedHash = sha256Bytes("rotated-agent-payment");
+    const [rotatedReceipt] = PublicKey.findProgramAddressSync(
+      [
+        Buffer.from("x402_receipt"),
+        vaultPolicyPda.toBuffer(),
+        Buffer.from(rotatedHash),
+      ],
+      program.programId
+    );
+
+    // Old agent signer is now rejected
+    await expectAnchorError(
+      program.methods
+        .executeX402Payment(
+          new BN(ONE_USDC),
+          rotatedHash,
+          "https://api.merchant.dev/v1/old-key"
+        )
+        .accountsStrict({
+          agentSigner: agentSigner.publicKey,
+          vaultPolicy: vaultPolicyPda,
+          vaultAuthority: vaultAuthorityPda,
+          vaultTokenAccount: vaultTokenAccountPda,
+          recipient: merchant.publicKey,
+          destinationTokenAccount: merchantTokenAccount,
+          paymentReceipt: rotatedReceipt,
+          tokenProgram: TOKEN_PROGRAM_ID,
+          systemProgram: SystemProgram.programId,
+        })
+        .signers([agentSigner])
+        .rpc(),
+      "UnauthorizedAgent"
+    );
+
+    // New rotated agent signer settles cleanly
+    await program.methods
+      .executeX402Payment(
+        new BN(ONE_USDC),
+        rotatedHash,
+        "https://api.merchant.dev/v1/new-key"
+      )
+      .accountsStrict({
+        agentSigner: rotatedAgentSigner.publicKey,
+        vaultPolicy: vaultPolicyPda,
+        vaultAuthority: vaultAuthorityPda,
+        vaultTokenAccount: vaultTokenAccountPda,
+        recipient: merchant.publicKey,
+        destinationTokenAccount: merchantTokenAccount,
+        paymentReceipt: rotatedReceipt,
+        tokenProgram: TOKEN_PROGRAM_ID,
+        systemProgram: SystemProgram.programId,
+      })
+      .signers([rotatedAgentSigner])
+      .rpc();
+  });
+
+  it("16. [F2] Enforces withdraw_owner error paths and emits OwnerWithdrawn without mut on owner/vaultPolicy", async () => {
+    await expectAnchorError(
+      program.methods
+        .withdrawOwner(new BN(ONE_USDC))
+        .accountsStrict({
+          owner: nonOwner.publicKey,
+          vaultPolicy: vaultPolicyPda,
+          vaultAuthority: vaultAuthorityPda,
+          vaultTokenAccount: vaultTokenAccountPda,
+          ownerTokenAccount: nonOwnerTokenAccount,
+          tokenProgram: TOKEN_PROGRAM_ID,
+        })
+        .signers([nonOwner])
+        .rpc(),
+      "UnauthorizedOwner"
+    );
+
+    await expectAnchorError(
+      program.methods
+        .withdrawOwner(new BN(0))
+        .accountsStrict({
+          owner: owner.publicKey,
+          vaultPolicy: vaultPolicyPda,
+          vaultAuthority: vaultAuthorityPda,
+          vaultTokenAccount: vaultTokenAccountPda,
+          ownerTokenAccount,
+          tokenProgram: TOKEN_PROGRAM_ID,
+        })
+        .signers([owner])
+        .rpc(),
+      "InvalidAmount"
+    );
+
+    await expectAnchorError(
+      program.methods
+        .withdrawOwner(new BN(ONE_USDC))
+        .accountsStrict({
+          owner: owner.publicKey,
+          vaultPolicy: vaultPolicyPda,
+          vaultAuthority: vaultAuthorityPda,
+          vaultTokenAccount: vaultTokenAccountPda,
+          ownerTokenAccount: nonOwnerTokenAccount,
+          tokenProgram: TOKEN_PROGRAM_ID,
+        })
+        .signers([owner])
+        .rpc(),
+      "DestinationOwnerMismatch"
+    );
+
+    const vaultBefore = await getAccount(connection, vaultTokenAccountPda);
+    const withdrawAmount = Number(vaultBefore.amount);
+
+    await program.methods
+      .withdrawOwner(new BN(withdrawAmount))
+      .accountsStrict({
+        owner: owner.publicKey,
+        vaultPolicy: vaultPolicyPda,
+        vaultAuthority: vaultAuthorityPda,
+        vaultTokenAccount: vaultTokenAccountPda,
+        ownerTokenAccount,
+        tokenProgram: TOKEN_PROGRAM_ID,
+      })
+      .signers([owner])
+      .rpc();
+
+    const ownerAccAfter = await getAccount(connection, ownerTokenAccount);
+    const vaultAccAfter = await getAccount(connection, vaultTokenAccountPda);
+    expect(Number(ownerAccAfter.amount)).to.equal(withdrawAmount);
+    expect(Number(vaultAccAfter.amount)).to.equal(0);
+  });
+});
+

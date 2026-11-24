@@ -468,6 +468,9 @@ export type Aegis402 = {
         },
         {
           "name": "destinationTokenAccount",
+          "docs": [
+            "allowing `resolve_quarantine(false, ...)` to succeed even if `proposed_recipient` has no ATA."
+          ],
           "writable": true
         },
         {
@@ -590,15 +593,13 @@ export type Aegis402 = {
       "accounts": [
         {
           "name": "owner",
-          "writable": true,
           "signer": true,
           "relations": [
             "vaultPolicy"
           ]
         },
         {
-          "name": "vaultPolicy",
-          "writable": true
+          "name": "vaultPolicy"
         },
         {
           "name": "vaultAuthority",
@@ -694,6 +695,19 @@ export type Aegis402 = {
     }
   ],
   "events": [
+    {
+      "name": "ownerWithdrawn",
+      "discriminator": [
+        61,
+        163,
+        82,
+        71,
+        25,
+        148,
+        131,
+        143
+      ]
+    },
     {
       "name": "policyUpdated",
       "discriminator": [
@@ -863,9 +877,72 @@ export type Aegis402 = {
       "code": 6017,
       "name": "quarantineAlreadyResolved",
       "msg": "Quarantine request has already been resolved."
+    },
+    {
+      "code": 6018,
+      "name": "selfTransferNotAllowed",
+      "msg": "Destination token account cannot be the vault token account."
+    },
+    {
+      "code": 6019,
+      "name": "invalidAgentSigner",
+      "msg": "Agent signer cannot be the default pubkey."
+    },
+    {
+      "code": 6020,
+      "name": "invalidWhitelistEntry",
+      "msg": "Whitelist entry cannot be the default pubkey."
+    },
+    {
+      "code": 6021,
+      "name": "duplicateWhitelistEntry",
+      "msg": "Whitelist cannot contain duplicate addresses."
+    },
+    {
+      "code": 6022,
+      "name": "invalidTokenAccount",
+      "msg": "Provided destination account is not an initialized SPL token account."
+    },
+    {
+      "code": 6023,
+      "name": "invalidTokenAccountOwner",
+      "msg": "Destination token account is not owned by the SPL Token program."
+    },
+    {
+      "code": 6024,
+      "name": "invalidQuarantineRequestId",
+      "msg": "Quarantine request_id must equal vault_policy.quarantine_count + 1."
     }
   ],
   "types": [
+    {
+      "name": "ownerWithdrawn",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "vaultPolicy",
+            "type": "pubkey"
+          },
+          {
+            "name": "owner",
+            "type": "pubkey"
+          },
+          {
+            "name": "ownerTokenAccount",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "timestamp",
+            "type": "i64"
+          }
+        ]
+      }
+    },
     {
       "name": "paymentReceipt",
       "type": {

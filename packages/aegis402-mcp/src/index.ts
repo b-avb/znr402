@@ -1,0 +1,71 @@
+export {
+  AnchorAegisProgramAdapter,
+  disposeSolanaConnection,
+  parseSolanaError,
+} from "./anchor-adapter.js";
+export { Aegis402Client } from "./client.js";
+export {
+  AEGIS402_DEFAULT_PROGRAM_ID,
+  AEGIS402_IDL,
+  type Aegis402,
+} from "./idl/index.js";
+export {
+  assertUtf8ByteLength,
+  deriveQuarantinePda,
+  deriveReceiptPda,
+  deriveVaultAddresses,
+  formatTokenUnits,
+  parseU64,
+  publicKeysEqual,
+  toPublicKey,
+  truncateUtf8,
+} from "./pda.js";
+export {
+  createAegis402McpServer,
+  createClientFromEnv,
+  loadKeypairFromEnvValue,
+  type CreateAegis402McpServerOptions,
+} from "./server.js";
+export {
+  AEGIS402_PROGRAM_ID,
+  AEGIS_SEEDS,
+  AegisConfigError,
+  AegisDestinationAtaMissingError,
+  AegisOnChainError,
+  AegisPolicyViolationError,
+  AegisValidationError,
+  DEFAULT_TOKEN_DECIMALS,
+  MAX_REASON_BYTES,
+  MAX_URI_BYTES,
+  MAX_VAULT_NAME_BYTES,
+  MAX_WHITELIST_LEN,
+  SECONDS_PER_DAY,
+  type Aegis402ClientConfig,
+  type Aegis402ProgramAdapter,
+  type AegisMode,
+  type AegisValidationErrorCode,
+  type FetchOutcome,
+  type FetchWithAegis402Options,
+  type FetchWithAegis402Result,
+  type PdaResult,
+  type PolicyCheckResult,
+  type PolicyViolationCode,
+  type QuarantineApprovalResult,
+  type RawVaultPolicyAccount,
+  type RedTeamRejectionResult,
+  type RedTeamVector,
+  type RequestQuarantineParams,
+  type SettlementResult,
+  type VaultAddresses,
+  type VaultStatus,
+  type X402Challenge,
+  type X402PaymentProof,
+} from "./types.js";
+export {
+  boundResourceUri,
+  decodeXPaymentHeader,
+  encodeXPaymentHeader,
+  invoiceHashToHex,
+  normalizeInvoiceHash32,
+  parseX402Challenge,
+} from "./x402.js";

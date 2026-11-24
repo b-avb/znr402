@@ -30,10 +30,7 @@ pub mod aegis402 {
         );
         require!(max_per_tx > 0, AegisError::InvalidLimitConfiguration);
         require!(daily_cap >= max_per_tx, AegisError::InvalidLimitConfiguration);
-        require!(
-            initial_whitelist.len() <= MAX_WHITELIST_LEN,
-            AegisError::WhitelistTooLarge
-        );
+        validate_policy_inputs(agent_signer, &initial_whitelist)?;
 
         let now = Clock::get()?.unix_timestamp;
         let policy = &mut ctx.accounts.vault_policy;
@@ -80,10 +77,7 @@ pub mod aegis402 {
             new_daily_cap >= new_max_per_tx,
             AegisError::InvalidLimitConfiguration
         );
-        require!(
-            new_whitelist.len() <= MAX_WHITELIST_LEN,
-            AegisError::WhitelistTooLarge
-        );
+        validate_policy_inputs(new_agent_signer, &new_whitelist)?;
 
         let policy = &mut ctx.accounts.vault_policy;
         policy.agent_signer = new_agent_signer;
@@ -242,10 +236,15 @@ pub mod aegis402 {
             AegisError::UnauthorizedAgent
         );
 
-        policy.quarantine_count = policy
+        let expected_request_id = policy
             .quarantine_count
             .checked_add(1)
             .ok_or(AegisError::MathOverflow)?;
+        require!(
+            request_id == expected_request_id,
+            AegisError::InvalidQuarantineRequestId
+        );
+        policy.quarantine_count = expected_request_id;
 
         let quarantine = &mut ctx.accounts.quarantine_request;
         quarantine.vault_policy = policy.key();
@@ -290,6 +289,7 @@ pub mod aegis402 {
         );
 
         let transfer_amount = quarantine.amount;
+        let proposed_recipient = quarantine.proposed_recipient;
         quarantine.resolved_at = now;
 
         if approve {
@@ -297,6 +297,32 @@ pub mod aegis402 {
                 !ctx.accounts.vault_policy.is_frozen,
                 AegisError::VaultFrozen
             );
+
+            let dest_info = ctx.accounts.destination_token_account.to_account_info();
+            require!(
+                dest_info.key() != ctx.accounts.vault_token_account.key(),
+                AegisError::SelfTransferNotAllowed
+            );
+            require_keys_eq!(
+                *dest_info.owner,
+                token::ID,
+                AegisError::InvalidTokenAccountOwner
+            );
+            {
+                let dest_data = dest_info.try_borrow_data()?;
+                let mut dest_slice: &[u8] = &dest_data;
+                let dest_token = TokenAccount::try_deserialize(&mut dest_slice)
+                    .map_err(|_| error!(AegisError::InvalidTokenAccount))?;
+                require!(
+                    dest_token.mint == ctx.accounts.vault_policy.token_mint,
+                    AegisError::MintMismatch
+                );
+                require!(
+                    dest_token.owner == proposed_recipient,
+                    AegisError::DestinationOwnerMismatch
+                );
+            }
+
             quarantine.status = QuarantineStatus::Approved;
 
             ctx.accounts.vault_policy.total_settled = ctx
@@ -348,6 +374,7 @@ pub mod aegis402 {
     pub fn withdraw_owner(ctx: Context<WithdrawOwner>, amount: u64) -> Result<()> {
         require!(amount > 0, AegisError::InvalidAmount);
 
+        let now = Clock::get()?.unix_timestamp;
         let policy_key = ctx.accounts.vault_policy.key();
         let authority_bump = ctx.accounts.vault_policy.authority_bump;
         let authority_seeds: &[&[u8]] = &[
@@ -371,8 +398,34 @@ pub mod aegis402 {
             amount,
         )?;
 
+        emit!(OwnerWithdrawn {
+            vault_policy: policy_key,
+            owner: ctx.accounts.owner.key(),
+            owner_token_account: ctx.accounts.owner_token_account.key(),
+            amount,
+            timestamp: now,
+        });
+
         Ok(())
     }
+}
+
+fn validate_policy_inputs(agent_signer: Pubkey, whitelist: &[Pubkey]) -> Result<()> {
+    require!(
+        agent_signer != Pubkey::default(),
+        AegisError::InvalidAgentSigner
+    );
+    require!(
+        whitelist.len() <= MAX_WHITELIST_LEN,
+        AegisError::WhitelistTooLarge
+    );
+    for (i, entry) in whitelist.iter().enumerate() {
+        require!(*entry != Pubkey::default(), AegisError::InvalidWhitelistEntry);
+        for other in &whitelist[i + 1..] {
+            require!(entry != other, AegisError::DuplicateWhitelistEntry);
+        }
+    }
+    Ok(())
 }
 
 #[derive(Accounts)]
@@ -452,6 +505,7 @@ pub struct ExecuteX402Payment<'info> {
 
     #[account(
         mut,
+        constraint = destination_token_account.key() != vault_token_account.key() @ AegisError::SelfTransferNotAllowed,
         constraint = destination_token_account.mint == vault_policy.token_mint @ AegisError::MintMismatch,
         constraint = destination_token_account.owner == recipient.key() @ AegisError::DestinationOwnerMismatch
     )]
@@ -524,23 +578,19 @@ pub struct ResolveQuarantine<'info> {
     )]
     pub quarantine_request: Account<'info, QuarantineRequest>,
 
-    #[account(
-        mut,
-        constraint = destination_token_account.mint == vault_policy.token_mint @ AegisError::MintMismatch,
-        constraint = destination_token_account.owner == quarantine_request.proposed_recipient @ AegisError::DestinationOwnerMismatch
-    )]
-    pub destination_token_account: Account<'info, TokenAccount>,
+    /// CHECK: Validated manually via TokenAccount::try_deserialize only when `approve == true`,
+    /// allowing `resolve_quarantine(false, ...)` to succeed even if `proposed_recipient` has no ATA.
+    #[account(mut)]
+    pub destination_token_account: UncheckedAccount<'info>,
 
     pub token_program: Program<'info, Token>,
 }
 
 #[derive(Accounts)]
 pub struct WithdrawOwner<'info> {
-    #[account(mut)]
     pub owner: Signer<'info>,
 
     #[account(
-        mut,
         has_one = owner @ AegisError::UnauthorizedOwner
     )]
     pub vault_policy: Account<'info, VaultPolicy>,
@@ -701,6 +751,15 @@ pub struct QuarantineResolved {
     pub timestamp: i64,
 }
 
+#[event]
+pub struct OwnerWithdrawn {
+    pub vault_policy: Pubkey,
+    pub owner: Pubkey,
+    pub owner_token_account: Pubkey,
+    pub amount: u64,
+    pub timestamp: i64,
+}
+
 #[error_code]
 pub enum AegisError {
     #[msg("Vault name must be between 1 and 32 bytes.")]
@@ -739,4 +798,18 @@ pub enum AegisError {
     QuarantineVaultMismatch,
     #[msg("Quarantine request has already been resolved.")]
     QuarantineAlreadyResolved,
+    #[msg("Destination token account cannot be the vault token account.")]
+    SelfTransferNotAllowed,
+    #[msg("Agent signer cannot be the default pubkey.")]
+    InvalidAgentSigner,
+    #[msg("Whitelist entry cannot be the default pubkey.")]
+    InvalidWhitelistEntry,
+    #[msg("Whitelist cannot contain duplicate addresses.")]
+    DuplicateWhitelistEntry,
+    #[msg("Provided destination account is not an initialized SPL token account.")]
+    InvalidTokenAccount,
+    #[msg("Destination token account is not owned by the SPL Token program.")]
+    InvalidTokenAccountOwner,
+    #[msg("Quarantine request_id must equal vault_policy.quarantine_count + 1.")]
+    InvalidQuarantineRequestId,
 }

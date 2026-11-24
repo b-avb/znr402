@@ -462,6 +462,9 @@
         },
         {
           "name": "destination_token_account",
+          "docs": [
+            "allowing `resolve_quarantine(false, ...)` to succeed even if `proposed_recipient` has no ATA."
+          ],
           "writable": true
         },
         {
@@ -584,15 +587,13 @@
       "accounts": [
         {
           "name": "owner",
-          "writable": true,
           "signer": true,
           "relations": [
             "vault_policy"
           ]
         },
         {
-          "name": "vault_policy",
-          "writable": true
+          "name": "vault_policy"
         },
         {
           "name": "vault_authority",
@@ -688,6 +689,19 @@
     }
   ],
   "events": [
+    {
+      "name": "OwnerWithdrawn",
+      "discriminator": [
+        61,
+        163,
+        82,
+        71,
+        25,
+        148,
+        131,
+        143
+      ]
+    },
     {
       "name": "PolicyUpdated",
       "discriminator": [
@@ -857,9 +871,72 @@
       "code": 6017,
       "name": "QuarantineAlreadyResolved",
       "msg": "Quarantine request has already been resolved."
+    },
+    {
+      "code": 6018,
+      "name": "SelfTransferNotAllowed",
+      "msg": "Destination token account cannot be the vault token account."
+    },
+    {
+      "code": 6019,
+      "name": "InvalidAgentSigner",
+      "msg": "Agent signer cannot be the default pubkey."
+    },
+    {
+      "code": 6020,
+      "name": "InvalidWhitelistEntry",
+      "msg": "Whitelist entry cannot be the default pubkey."
+    },
+    {
+      "code": 6021,
+      "name": "DuplicateWhitelistEntry",
+      "msg": "Whitelist cannot contain duplicate addresses."
+    },
+    {
+      "code": 6022,
+      "name": "InvalidTokenAccount",
+      "msg": "Provided destination account is not an initialized SPL token account."
+    },
+    {
+      "code": 6023,
+      "name": "InvalidTokenAccountOwner",
+      "msg": "Destination token account is not owned by the SPL Token program."
+    },
+    {
+      "code": 6024,
+      "name": "InvalidQuarantineRequestId",
+      "msg": "Quarantine request_id must equal vault_policy.quarantine_count + 1."
     }
   ],
   "types": [
+    {
+      "name": "OwnerWithdrawn",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "vault_policy",
+            "type": "pubkey"
+          },
+          {
+            "name": "owner",
+            "type": "pubkey"
+          },
+          {
+            "name": "owner_token_account",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "timestamp",
+            "type": "i64"
+          }
+        ]
+      }
+    },
     {
       "name": "PaymentReceipt",
       "type": {
