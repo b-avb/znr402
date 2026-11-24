@@ -43,21 +43,8 @@ pub fn handler(
 
     let now = Clock::get()?.unix_timestamp;
     let policy = &mut ctx.accounts.vault_policy;
-    require!(!policy.is_frozen, AegisError::VaultFrozen);
-    require!(
-        ctx.accounts.agent_signer.key() == policy.agent_signer,
-        AegisError::UnauthorizedAgent
-    );
-
-    let expected_request_id = policy
-        .quarantine_count
-        .checked_add(1)
-        .ok_or(AegisError::MathOverflow)?;
-    require!(
-        request_id == expected_request_id,
-        AegisError::InvalidQuarantineRequestId
-    );
-    policy.quarantine_count = expected_request_id;
+    policy.assert_agent_active(&ctx.accounts.agent_signer.key())?;
+    policy.advance_quarantine_count(request_id)?;
 
     let quarantine = &mut ctx.accounts.quarantine_request;
     quarantine.vault_policy = policy.key();

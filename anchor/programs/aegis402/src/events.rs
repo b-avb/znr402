@@ -69,3 +69,30 @@ pub struct OwnerWithdrawn {
     pub timestamp: i64,
 }
 
+#[event]
+pub struct WhitelistEntryAdded {
+    pub vault_policy: Pubkey,
+    pub owner: Pubkey,
+    pub recipient: Pubkey,
+    pub whitelist_entry: Pubkey,
+    pub timestamp: i64,
+}
+
+#[event]
+pub struct WhitelistEntryRemoved {
+    pub vault_policy: Pubkey,
+    pub owner: Pubkey,
+    pub recipient: Pubkey,
+    pub whitelist_entry: Pubkey,
+    pub timestamp: i64,
+}
+
+#[event]
+pub struct QuarantineClosed {
+    pub vault_policy: Pubkey,
+    pub owner: Pubkey,
+    pub quarantine_request: Pubkey,
+    pub request_id: u64,
+    pub timestamp: i64,
+}
+

@@ -98,13 +98,7 @@ pub fn handler(
         }
 
         quarantine.status = QuarantineStatus::Approved;
-
-        ctx.accounts.vault_policy.total_settled = ctx
-            .accounts
-            .vault_policy
-            .total_settled
-            .checked_add(transfer_amount)
-            .ok_or(AegisError::MathOverflow)?;
+        ctx.accounts.vault_policy.record_settled(transfer_amount)?;
 
         transfer_from_vault(
             ctx.accounts.token_program.to_account_info(),

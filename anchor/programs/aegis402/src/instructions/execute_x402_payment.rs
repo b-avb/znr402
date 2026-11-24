@@ -2,11 +2,11 @@ use anchor_lang::prelude::*;
 use anchor_spl::token::{Token, TokenAccount};
 
 use crate::constants::{
-    MAX_URI_LEN, SECONDS_PER_DAY, SEED_VAULT_AUTHORITY, SEED_X402_RECEIPT,
+    MAX_URI_LEN, SEED_VAULT_AUTHORITY, SEED_WHITELIST, SEED_X402_RECEIPT,
 };
 use crate::errors::AegisError;
 use crate::events::X402PaymentSettled;
-use crate::state::{PaymentReceipt, VaultPolicy};
+use crate::state::{PaymentReceipt, VaultPolicy, WhitelistEntry};
 use crate::utils::transfer_from_vault;
 
 #[derive(Accounts)]
@@ -31,7 +31,8 @@ pub struct ExecuteX402Payment<'info> {
     )]
     pub vault_token_account: Account<'info, TokenAccount>,
 
-    /// CHECK: Recipient wallet pubkey checked against `vault_policy.whitelist` and destination token owner.
+    /// CHECK: Recipient wallet pubkey checked against `whitelist_entry` PDA or `vault_policy.whitelist`,
+    /// and against `destination_token_account.owner`.
     pub recipient: UncheckedAccount<'info>,
 
     #[account(
@@ -53,6 +54,15 @@ pub struct ExecuteX402Payment<'info> {
 
     pub token_program: Program<'info, Token>,
     pub system_program: Program<'info, System>,
+
+    /// Optional scalable `WhitelistEntry` PDA (`O(1)` lookup, unlimited recipients).
+    /// When omitted, falls back to the legacy inline `vault_policy.whitelist` Vec.
+    #[account(
+        seeds = [SEED_WHITELIST, vault_policy.key().as_ref(), recipient.key().as_ref()],
+        bump = whitelist_entry.bump,
+        has_one = vault_policy @ AegisError::WhitelistVaultMismatch
+    )]
+    pub whitelist_entry: Option<Account<'info, WhitelistEntry>>,
 }
 
 /// Executes an autonomous x402 payment from the off-curve PDA vault.
@@ -60,7 +70,7 @@ pub struct ExecuteX402Payment<'info> {
 /// 1. Vault must not be frozen.
 /// 2. `agent_signer` must match the authorized delegate.
 /// 3. `amount` must not exceed `max_per_tx`.
-/// 4. `recipient` must be in `whitelist` and own `destination_token_account`.
+/// 4. `recipient` must have a valid `whitelist_entry` PDA or be in `vault_policy.whitelist`, and own `destination_token_account`.
 /// 5. Rolling 24h spend (`Clock`) must not exceed `daily_cap`.
 /// Writes an immutable `PaymentReceipt` PDA preventing invoice replay attacks.
 pub fn handler(
@@ -75,40 +85,20 @@ pub fn handler(
     let now = Clock::get()?.unix_timestamp;
     let policy_key = ctx.accounts.vault_policy.key();
     let authority_bump = ctx.accounts.vault_policy.authority_bump;
+    let has_whitelist_pda = ctx
+        .accounts
+        .whitelist_entry
+        .as_ref()
+        .map(|entry| entry.recipient == ctx.accounts.recipient.key())
+        .unwrap_or(false);
 
-    {
-        let policy = &mut ctx.accounts.vault_policy;
-        require!(!policy.is_frozen, AegisError::VaultFrozen);
-        require!(
-            ctx.accounts.agent_signer.key() == policy.agent_signer,
-            AegisError::UnauthorizedAgent
-        );
-        require!(amount <= policy.max_per_tx, AegisError::ExceedsMaxPerTx);
-        require!(
-            policy.whitelist.contains(&ctx.accounts.recipient.key()),
-            AegisError::RecipientNotWhitelisted
-        );
-
-        if now.saturating_sub(policy.window_start_ts) >= SECONDS_PER_DAY {
-            policy.window_start_ts = now;
-            policy.spent_in_window = 0;
-        }
-
-        let updated_window_spend = policy
-            .spent_in_window
-            .checked_add(amount)
-            .ok_or(AegisError::MathOverflow)?;
-        require!(
-            updated_window_spend <= policy.daily_cap,
-            AegisError::ExceedsDailyCap
-        );
-
-        policy.spent_in_window = updated_window_spend;
-        policy.total_settled = policy
-            .total_settled
-            .checked_add(amount)
-            .ok_or(AegisError::MathOverflow)?;
-    }
+    ctx.accounts.vault_policy.validate_and_record_spend(
+        &ctx.accounts.agent_signer.key(),
+        &ctx.accounts.recipient.key(),
+        has_whitelist_pda,
+        amount,
+        now,
+    )?;
 
     transfer_from_vault(
         ctx.accounts.token_program.to_account_info(),
@@ -144,4 +134,3 @@ pub fn handler(
 
     Ok(())
 }
-

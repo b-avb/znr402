@@ -87,4 +87,16 @@ pub mod aegis402 {
     pub fn withdraw_owner(ctx: Context<WithdrawOwner>, amount: u64) -> Result<()> {
         instructions::withdraw_owner::handler(ctx, amount)
     }
+
+    pub fn add_whitelist_entry(ctx: Context<AddWhitelistEntry>, recipient: Pubkey) -> Result<()> {
+        instructions::whitelist::add_handler(ctx, recipient)
+    }
+
+    pub fn remove_whitelist_entry(ctx: Context<RemoveWhitelistEntry>) -> Result<()> {
+        instructions::whitelist::remove_handler(ctx)
+    }
+
+    pub fn close_quarantine(ctx: Context<CloseQuarantine>) -> Result<()> {
+        instructions::close_quarantine::handler(ctx)
+    }
 }

@@ -211,6 +211,7 @@ describe("aegis402 — On-Chain Rust PDA Firewall & x402 Adversarial Suite", () 
         paymentReceipt: receiptPda,
         tokenProgram: TOKEN_PROGRAM_ID,
         systemProgram: SystemProgram.programId,
+        whitelistEntry: null,
       })
       .signers([agentSigner])
       .rpc();
@@ -239,6 +240,7 @@ describe("aegis402 — On-Chain Rust PDA Firewall & x402 Adversarial Suite", () 
           paymentReceipt: receiptPda,
           tokenProgram: TOKEN_PROGRAM_ID,
           systemProgram: SystemProgram.programId,
+          whitelistEntry: null,
         })
         .signers([agentSigner])
         .rpc(),
@@ -292,6 +294,7 @@ describe("aegis402 — On-Chain Rust PDA Firewall & x402 Adversarial Suite", () 
           paymentReceipt: receiptPda,
           tokenProgram: TOKEN_PROGRAM_ID,
           systemProgram: SystemProgram.programId,
+          whitelistEntry: null,
         })
         .signers([agentSigner])
         .rpc(),
@@ -332,6 +335,7 @@ describe("aegis402 — On-Chain Rust PDA Firewall & x402 Adversarial Suite", () 
           paymentReceipt: rogueReceiptPda,
           tokenProgram: TOKEN_PROGRAM_ID,
           systemProgram: SystemProgram.programId,
+          whitelistEntry: null,
         })
         .signers([agentSigner])
         .rpc(),
@@ -365,6 +369,7 @@ describe("aegis402 — On-Chain Rust PDA Firewall & x402 Adversarial Suite", () 
           paymentReceipt: splitReceipt,
           tokenProgram: TOKEN_PROGRAM_ID,
           systemProgram: SystemProgram.programId,
+          whitelistEntry: null,
         })
         .signers([agentSigner])
         .rpc();
@@ -397,6 +402,7 @@ describe("aegis402 — On-Chain Rust PDA Firewall & x402 Adversarial Suite", () 
           paymentReceipt: overflowReceipt,
           tokenProgram: TOKEN_PROGRAM_ID,
           systemProgram: SystemProgram.programId,
+          whitelistEntry: null,
         })
         .signers([agentSigner])
         .rpc(),
@@ -536,6 +542,7 @@ describe("aegis402 — On-Chain Rust PDA Firewall & x402 Adversarial Suite", () 
           paymentReceipt: frozenReceipt,
           tokenProgram: TOKEN_PROGRAM_ID,
           systemProgram: SystemProgram.programId,
+          whitelistEntry: null,
         })
         .signers([agentSigner])
         .rpc(),
@@ -1014,6 +1021,7 @@ describe("aegis402 — Phase 1 Audit Hardening & Edge-Case Suite", () => {
           paymentReceipt: receiptPda,
           tokenProgram: TOKEN_PROGRAM_ID,
           systemProgram: SystemProgram.programId,
+          whitelistEntry: null,
         })
         .signers([agentSigner])
         .rpc(),
@@ -1147,6 +1155,7 @@ describe("aegis402 — Phase 1 Audit Hardening & Edge-Case Suite", () => {
           paymentReceipt: blockedReceipt,
           tokenProgram: TOKEN_PROGRAM_ID,
           systemProgram: SystemProgram.programId,
+          whitelistEntry: null,
         })
         .signers([agentSigner])
         .rpc(),
@@ -1178,6 +1187,7 @@ describe("aegis402 — Phase 1 Audit Hardening & Edge-Case Suite", () => {
         paymentReceipt: blockedReceipt,
         tokenProgram: TOKEN_PROGRAM_ID,
         systemProgram: SystemProgram.programId,
+        whitelistEntry: null,
       })
       .signers([agentSigner])
       .rpc();
@@ -1294,6 +1304,7 @@ describe("aegis402 — Phase 1 Audit Hardening & Edge-Case Suite", () => {
           paymentReceipt: zeroReceipt,
           tokenProgram: TOKEN_PROGRAM_ID,
           systemProgram: SystemProgram.programId,
+          whitelistEntry: null,
         })
         .signers([agentSigner])
         .rpc(),
@@ -1316,6 +1327,7 @@ describe("aegis402 — Phase 1 Audit Hardening & Edge-Case Suite", () => {
           paymentReceipt: zeroReceipt,
           tokenProgram: TOKEN_PROGRAM_ID,
           systemProgram: SystemProgram.programId,
+          whitelistEntry: null,
         })
         .signers([agentSigner])
         .rpc(),
@@ -1340,6 +1352,7 @@ describe("aegis402 — Phase 1 Audit Hardening & Edge-Case Suite", () => {
           paymentReceipt: zeroReceipt,
           tokenProgram: TOKEN_PROGRAM_ID,
           systemProgram: SystemProgram.programId,
+          whitelistEntry: null,
         })
         .signers([nonOwner])
         .rpc(),
@@ -1449,6 +1462,7 @@ describe("aegis402 — Phase 1 Audit Hardening & Edge-Case Suite", () => {
           paymentReceipt: rotatedReceipt,
           tokenProgram: TOKEN_PROGRAM_ID,
           systemProgram: SystemProgram.programId,
+          whitelistEntry: null,
         })
         .signers([agentSigner])
         .rpc(),
@@ -1472,6 +1486,7 @@ describe("aegis402 — Phase 1 Audit Hardening & Edge-Case Suite", () => {
         paymentReceipt: rotatedReceipt,
         tokenProgram: TOKEN_PROGRAM_ID,
         systemProgram: SystemProgram.programId,
+        whitelistEntry: null,
       })
       .signers([rotatedAgentSigner])
       .rpc();
@@ -1546,6 +1561,175 @@ describe("aegis402 — Phase 1 Audit Hardening & Edge-Case Suite", () => {
     const vaultAccAfter = await getAccount(connection, vaultTokenAccountPda);
     expect(Number(ownerAccAfter.amount)).to.equal(withdrawAmount);
     expect(Number(vaultAccAfter.amount)).to.equal(0);
+  });
+
+  it("17. Supports scalable WhitelistEntry PDA (add, O(1) x402 payment, remove & reclaim rent)", async () => {
+    // Re-fund vault for this test
+    await mintTo(
+      connection,
+      payer,
+      usdcMint,
+      vaultTokenAccountPda,
+      payer,
+      10 * ONE_USDC
+    );
+
+    const pdaMerchant = Keypair.generate();
+    const pdaMerchantAta = await createAccount(
+      connection,
+      payer,
+      usdcMint,
+      pdaMerchant.publicKey
+    );
+
+    const [whitelistEntryPda] = PublicKey.findProgramAddressSync(
+      [
+        Buffer.from("whitelist"),
+        vaultPolicyPda.toBuffer(),
+        pdaMerchant.publicKey.toBuffer(),
+      ],
+      program.programId
+    );
+
+    // Owner adds pdaMerchant via scalable WhitelistEntry PDA
+    await program.methods
+      .addWhitelistEntry(pdaMerchant.publicKey)
+      .accountsStrict({
+        owner: owner.publicKey,
+        vaultPolicy: vaultPolicyPda,
+        whitelistEntry: whitelistEntryPda,
+        systemProgram: SystemProgram.programId,
+      })
+      .signers([owner])
+      .rpc();
+
+    const entryAcc = await program.account.whitelistEntry.fetch(whitelistEntryPda);
+    expect(entryAcc.recipient.toBase58()).to.equal(pdaMerchant.publicKey.toBase58());
+
+    // Agent pays pdaMerchant using whitelistEntry PDA (not in inline vaultPolicy.whitelist)
+    const pdaInvoiceHash = sha256Bytes("pda-whitelist-invoice-1");
+    const [pdaReceiptPda] = PublicKey.findProgramAddressSync(
+      [
+        Buffer.from("x402_receipt"),
+        vaultPolicyPda.toBuffer(),
+        Buffer.from(pdaInvoiceHash),
+      ],
+      program.programId
+    );
+
+    await program.methods
+      .executeX402Payment(
+        new BN(ONE_USDC),
+        pdaInvoiceHash,
+        "https://api.pda-merchant.dev/v1/query"
+      )
+      .accountsStrict({
+        agentSigner: rotatedAgentSigner.publicKey,
+        vaultPolicy: vaultPolicyPda,
+        vaultAuthority: vaultAuthorityPda,
+        vaultTokenAccount: vaultTokenAccountPda,
+        recipient: pdaMerchant.publicKey,
+        destinationTokenAccount: pdaMerchantAta,
+        paymentReceipt: pdaReceiptPda,
+        tokenProgram: TOKEN_PROGRAM_ID,
+        systemProgram: SystemProgram.programId,
+        whitelistEntry: whitelistEntryPda,
+      })
+      .signers([rotatedAgentSigner])
+      .rpc();
+
+    const merchantBalance = await getAccount(connection, pdaMerchantAta);
+    expect(Number(merchantBalance.amount)).to.equal(ONE_USDC);
+
+    // Owner removes WhitelistEntry PDA and reclaims rent
+    const ownerSolBefore = await connection.getBalance(owner.publicKey);
+    await program.methods
+      .removeWhitelistEntry()
+      .accountsStrict({
+        owner: owner.publicKey,
+        vaultPolicy: vaultPolicyPda,
+        whitelistEntry: whitelistEntryPda,
+      })
+      .signers([owner])
+      .rpc();
+
+    const closedInfo = await connection.getAccountInfo(whitelistEntryPda);
+    expect(closedInfo).to.equal(null);
+    const ownerSolAfter = await connection.getBalance(owner.publicKey);
+    expect(ownerSolAfter).to.be.greaterThan(ownerSolBefore - 10_000);
+  });
+
+  it("18. Enforces close_quarantine only after resolution and reclaims rent to owner", async () => {
+    const policyBefore = await program.account.vaultPolicy.fetch(vaultPolicyPda);
+    const nextId = policyBefore.quarantineCount.toNumber() + 1;
+    const reqIdBuf = Buffer.alloc(8);
+    reqIdBuf.writeBigUInt64LE(BigInt(nextId));
+
+    const [quarantinePda] = PublicKey.findProgramAddressSync(
+      [Buffer.from("quarantine"), vaultPolicyPda.toBuffer(), reqIdBuf],
+      program.programId
+    );
+    const qHash = sha256Bytes("close-quarantine-test");
+
+    await program.methods
+      .createQuarantineRequest(
+        new BN(nextId),
+        new BN(2 * ONE_USDC),
+        qHash,
+        "Suspicious destination for close_quarantine test"
+      )
+      .accountsStrict({
+        agentSigner: rotatedAgentSigner.publicKey,
+        vaultPolicy: vaultPolicyPda,
+        proposedRecipient: Keypair.generate().publicKey,
+        quarantineRequest: quarantinePda,
+        systemProgram: SystemProgram.programId,
+      })
+      .signers([rotatedAgentSigner])
+      .rpc();
+
+    // Closing a Pending quarantine must fail with QuarantineNotResolved
+    await expectAnchorError(
+      program.methods
+        .closeQuarantine()
+        .accountsStrict({
+          owner: owner.publicKey,
+          vaultPolicy: vaultPolicyPda,
+          quarantineRequest: quarantinePda,
+        })
+        .signers([owner])
+        .rpc(),
+      "QuarantineNotResolved"
+    );
+
+    // Reject quarantine first
+    await program.methods
+      .resolveQuarantine(false, false)
+      .accountsStrict({
+        owner: owner.publicKey,
+        vaultPolicy: vaultPolicyPda,
+        vaultAuthority: vaultAuthorityPda,
+        vaultTokenAccount: vaultTokenAccountPda,
+        quarantineRequest: quarantinePda,
+        destinationTokenAccount: ownerTokenAccount,
+        tokenProgram: TOKEN_PROGRAM_ID,
+      })
+      .signers([owner])
+      .rpc();
+
+    // Now closing succeeds and reclaims rent SOL to owner
+    await program.methods
+      .closeQuarantine()
+      .accountsStrict({
+        owner: owner.publicKey,
+        vaultPolicy: vaultPolicyPda,
+        quarantineRequest: quarantinePda,
+      })
+      .signers([owner])
+      .rpc();
+
+    const closedQuarantine = await connection.getAccountInfo(quarantinePda);
+    expect(closedQuarantine).to.equal(null);
   });
 });
 

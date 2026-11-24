@@ -52,5 +52,9 @@ pub enum AegisError {
     InvalidTokenAccountOwner,
     #[msg("Quarantine request_id must equal vault_policy.quarantine_count + 1.")]
     InvalidQuarantineRequestId,
+    #[msg("Quarantine request must be resolved before it can be closed.")]
+    QuarantineNotResolved,
+    #[msg("Whitelist entry does not belong to this vault policy.")]
+    WhitelistVaultMismatch,
 }
 

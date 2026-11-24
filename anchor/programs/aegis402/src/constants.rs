@@ -9,4 +9,4 @@ pub const SEED_VAULT_AUTHORITY: &[u8] = b"vault_authority";
 pub const SEED_VAULT_TOKENS: &[u8] = b"vault_tokens";
 pub const SEED_X402_RECEIPT: &[u8] = b"x402_receipt";
 pub const SEED_QUARANTINE: &[u8] = b"quarantine";
-
+pub const SEED_WHITELIST: &[u8] = b"whitelist";
