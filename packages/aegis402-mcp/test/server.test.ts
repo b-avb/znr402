@@ -4,7 +4,7 @@ import { TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } from "@solana/spl-tok
 import { Keypair } from "@solana/web3.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Aegis402Client } from "../src/client.js";
-import { createAegis402McpServer } from "../src/server.js";
+import { createAegis402McpServer, loadKeypairFromEnvValue } from "../src/server.js";
 import { MockAegisProgramAdapter } from "./helpers/mock-adapter.js";
 import { startTestX402Server, type TestX402Server } from "./helpers/x402-server.js";
 
@@ -230,6 +230,20 @@ describe("MCP server tool handlers", () => {
       await Promise.all([envMcpClient.close(), envServer.close()]);
     } finally {
       closeSpy.mockRestore();
+    }
+  });
+
+  it("never echoes raw secret strings or paths in loadKeypairFromEnvValue file-read errors", () => {
+    const fakeRawSecret =
+      "5Kd3NBUAdUnhyzenEwVLy9pBKxSwXvE9FMPyR4Geyqh63secretLeakSentinel";
+    expect(() => loadKeypairFromEnvValue(fakeRawSecret)).toThrow();
+    try {
+      loadKeypairFromEnvValue(fakeRawSecret);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      expect(msg).not.toContain(fakeRawSecret);
+      expect(msg).not.toContain("secretLeakSentinel");
+      expect(msg).toContain("ENOENT");
     }
   });
 });

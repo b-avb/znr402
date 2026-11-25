@@ -8,6 +8,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   X,
+  Zap,
 } from "lucide-react";
 import { AegisLogo } from "@/components/ui/AegisLogo";
 import { PUBLIC_APP_CONFIG } from "@/config/env";
@@ -16,6 +17,7 @@ import { useOwnerWallet } from "@/hooks/useOwnerWallet";
 
 export type WorkspaceSection =
   | "overview"
+  | "payments"
   | "policy"
   | "addresses"
   | "security";
@@ -33,6 +35,7 @@ const NAV_ITEMS: ReadonlyArray<{
   readonly icon: typeof Layers;
 }> = [
   { id: "overview", label: "Overview", icon: Layers },
+  { id: "payments", label: "Payments", icon: Zap },
   { id: "policy", label: "Policy", icon: SlidersHorizontal },
   { id: "addresses", label: "Addresses", icon: KeyRound },
   { id: "security", label: "Security", icon: ShieldCheck },

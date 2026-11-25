@@ -11,12 +11,14 @@ import { AddressesView } from "@/components/views/AddressesView";
 import { OverviewView } from "@/components/views/OverviewView";
 import { PolicyView } from "@/components/views/PolicyView";
 import { SecurityView } from "@/components/views/SecurityView";
+import { PaymentsView } from "@/components/views/PaymentsView";
 import { ConnectWalletModal } from "@/components/wallet/ConnectWalletModal";
 import { useOwnerWallet } from "@/hooks/useOwnerWallet";
 import { shortenAddress } from "@/lib/format";
 
 const SECTION_LABELS: Record<WorkspaceSection, string> = {
   overview: "Overview",
+  payments: "Payments",
   policy: "Policy",
   addresses: "Addresses",
   security: "Security",
@@ -79,6 +81,8 @@ export function ControlPlaneShell() {
         <main className="flex-1 px-5 py-8 sm:px-8 sm:py-10 lg:px-12 lg:py-12">
           {activeSection === "overview" ? (
             <OverviewView onNavigate={setActiveSection} />
+          ) : activeSection === "payments" ? (
+            <PaymentsView onNavigate={setActiveSection} />
           ) : activeSection === "policy" ? (
             <PolicyView />
           ) : activeSection === "addresses" ? (

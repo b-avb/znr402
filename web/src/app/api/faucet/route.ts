@@ -2,7 +2,6 @@ import { MAX_VAULT_NAME_BYTES } from "@aegis402/mcp/types";
 import { Connection, PublicKey } from "@solana/web3.js";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { PUBLIC_APP_CONFIG } from "@/config/env";
 import { utf8ByteLength } from "@/lib/format";
 import {
   DUSDC_DECIMALS,
@@ -10,6 +9,7 @@ import {
   ensureFaucetAssetsOnChain,
   executeBootstrapSolTopUp,
   executeMintVaultDusdc,
+  getServerSolanaRpcUrl,
   loadFaucetRuntimeAssets,
 } from "@/lib/server/faucet";
 
@@ -74,10 +74,7 @@ export async function GET() {
       });
     }
 
-    const connection = new Connection(
-      PUBLIC_APP_CONFIG.solanaRpcUrl,
-      "confirmed",
-    );
+    const connection = new Connection(getServerSolanaRpcUrl(), "confirmed");
     await ensureFaucetAssetsOnChain(connection, assets);
 
     return NextResponse.json({
@@ -149,10 +146,7 @@ export async function POST(request: Request) {
     );
   }
 
-  const connection = new Connection(
-    PUBLIC_APP_CONFIG.solanaRpcUrl,
-    "confirmed",
-  );
+  const connection = new Connection(getServerSolanaRpcUrl(), "confirmed");
   const ownerPk = new PublicKey(parsed.data.ownerAddress);
   const agentPk = parsed.data.agentAddress
     ? new PublicKey(parsed.data.agentAddress)

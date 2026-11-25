@@ -24,6 +24,27 @@ import bs58 from "bs58";
 import { PUBLIC_APP_CONFIG } from "@/config/env";
 import { decodeSplTokenAccount } from "@/lib/vault-codec";
 
+if (typeof window !== "undefined" && !process?.versions?.node) {
+  throw new Error("web/src/lib/server/faucet.ts is a server-only module.");
+}
+
+export function getServerSolanaRpcUrl(
+  envOverride: NodeJS.ProcessEnv = process.env,
+): string {
+  const serverRpc = envOverride.SOLANA_RPC_URL?.trim();
+  if (serverRpc) {
+    try {
+      const parsed = new URL(serverRpc);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        return serverRpc;
+      }
+    } catch {
+      // Fall back to PUBLIC_APP_CONFIG.solanaRpcUrl if SOLANA_RPC_URL is invalid.
+    }
+  }
+  return PUBLIC_APP_CONFIG.solanaRpcUrl;
+}
+
 export const DUSDC_DECIMALS = 6;
 export const FAUCET_DUSDC_MINT_AMOUNT = 100_000_000n; // 100.00 dUSDC
 const OWNER_MIN_LAMPORTS = 15_000_000; // 0.015 SOL

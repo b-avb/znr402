@@ -1,6 +1,8 @@
 import { deriveVaultAddresses } from "@aegis402/mcp/pda";
 import {
   AEGIS402_PROGRAM_ID,
+  AEGIS_SEEDS,
+  MAX_URI_BYTES,
   MAX_VAULT_NAME_BYTES,
   MAX_WHITELIST_LEN,
   SECONDS_PER_DAY,
@@ -11,6 +13,7 @@ import {
   SystemProgram,
   TransactionInstruction,
 } from "@solana/web3.js";
+import { bytesToHex } from "@/lib/x402-browser";
 
 export const SPL_TOKEN_PROGRAM_ID = new PublicKey(
   "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
@@ -20,6 +23,9 @@ export const ASSOCIATED_TOKEN_PROGRAM_ID = new PublicKey(
   "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
 );
 
+export const PAYMENT_RECEIPT_MIN_BYTES = 189;
+export const PAYMENT_RECEIPT_SPACE = 317;
+
 const IX_INITIALIZE_VAULT = new Uint8Array([
   48, 191, 163, 44, 71, 129, 63, 164,
 ]);
@@ -28,9 +34,15 @@ const IX_SET_FREEZE = new Uint8Array([202, 80, 109, 208, 130, 144, 26, 233]);
 const IX_WITHDRAW_OWNER = new Uint8Array([
   229, 130, 29, 107, 229, 152, 167, 190,
 ]);
+const IX_EXECUTE_X402_PAYMENT = new Uint8Array([
+  121, 36, 238, 3, 84, 29, 176, 37,
+]);
 
 const ACCOUNT_VAULT_POLICY_DISCRIMINATOR = new Uint8Array([
   114, 95, 33, 99, 228, 82, 116, 98,
+]);
+const ACCOUNT_PAYMENT_RECEIPT_DISCRIMINATOR = new Uint8Array([
+  168, 198, 209, 4, 60, 235, 126, 109,
 ]);
 
 const U64_MAX = 0xffff_ffff_ffff_ffffn;
@@ -51,6 +63,19 @@ export interface DecodedVaultPolicy {
   readonly quarantineCount: bigint;
   readonly policyBump: number;
   readonly authorityBump: number;
+}
+
+export interface DecodedPaymentReceipt {
+  readonly vaultPolicy: PublicKey;
+  readonly agentSigner: PublicKey;
+  readonly recipient: PublicKey;
+  readonly tokenMint: PublicKey;
+  readonly amount: bigint;
+  readonly invoiceHash: Uint8Array;
+  readonly invoiceHashHex: string;
+  readonly resourceUri: string;
+  readonly paidAt: bigint;
+  readonly bump: number;
 }
 
 export interface DecodedSplTokenAccount {
@@ -510,4 +535,172 @@ export function computeRemainingDailyBudget(
   return policy.dailyCap > effectiveSpent
     ? policy.dailyCap - effectiveSpent
     : 0n;
+}
+
+export function deriveReceiptPdaBrowser(
+  vaultPolicy: PublicKey,
+  invoiceHash32: Uint8Array,
+  programId: PublicKey = AEGIS402_PROGRAM_ID,
+): [PublicKey, number] {
+  if (invoiceHash32.byteLength !== 32) {
+    throw new Error("invoiceHash must be exactly 32 bytes.");
+  }
+  return PublicKey.findProgramAddressSync(
+    [
+      new TextEncoder().encode(AEGIS_SEEDS.X402_RECEIPT),
+      vaultPolicy.toBytes(),
+      invoiceHash32,
+    ],
+    programId,
+  );
+}
+
+export function deriveWhitelistEntryPdaBrowser(
+  vaultPolicy: PublicKey,
+  recipient: PublicKey,
+  programId: PublicKey = AEGIS402_PROGRAM_ID,
+): [PublicKey, number] {
+  return PublicKey.findProgramAddressSync(
+    [
+      new TextEncoder().encode(AEGIS_SEEDS.WHITELIST),
+      vaultPolicy.toBytes(),
+      recipient.toBytes(),
+    ],
+    programId,
+  );
+}
+
+export function encodeExecuteX402PaymentData(params: {
+  amount: bigint;
+  invoiceHash: Uint8Array;
+  resourceUri: string;
+}): Uint8Array {
+  assertU64(params.amount, "amount");
+  if (params.amount <= 0n) {
+    throw new Error("Payment amount must be greater than zero.");
+  }
+  if (params.invoiceHash.byteLength !== 32) {
+    throw new Error("invoiceHash must be exactly 32 bytes.");
+  }
+  const uriBytes = new TextEncoder().encode(params.resourceUri);
+  if (uriBytes.byteLength > MAX_URI_BYTES) {
+    throw new Error(
+      `Resource URI must be ${MAX_URI_BYTES} UTF-8 bytes or fewer.`,
+    );
+  }
+
+  const out = new Uint8Array(8 + 8 + 32 + 4 + uriBytes.byteLength);
+  out.set(IX_EXECUTE_X402_PAYMENT, 0);
+  writeU64LE(out, 8, params.amount);
+  out.set(params.invoiceHash, 16);
+  writeU32LE(out, 48, uriBytes.byteLength);
+  out.set(uriBytes, 52);
+  return out;
+}
+
+export function buildExecuteX402PaymentInstruction(params: {
+  agentSigner: PublicKey;
+  vaultPolicy: PublicKey;
+  vaultAuthority: PublicKey;
+  vaultTokenAccount: PublicKey;
+  recipient: PublicKey;
+  destinationTokenAccount: PublicKey;
+  paymentReceipt: PublicKey;
+  amount: bigint;
+  invoiceHash: Uint8Array;
+  resourceUri: string;
+  whitelistEntry?: PublicKey | null;
+  programId?: PublicKey;
+}): TransactionInstruction {
+  const programId = params.programId ?? AEGIS402_PROGRAM_ID;
+  const data = encodeExecuteX402PaymentData({
+    amount: params.amount,
+    invoiceHash: params.invoiceHash,
+    resourceUri: params.resourceUri,
+  });
+
+  return new TransactionInstruction({
+    programId,
+    keys: [
+      { pubkey: params.agentSigner, isSigner: true, isWritable: true },
+      { pubkey: params.vaultPolicy, isSigner: false, isWritable: true },
+      { pubkey: params.vaultAuthority, isSigner: false, isWritable: false },
+      { pubkey: params.vaultTokenAccount, isSigner: false, isWritable: true },
+      { pubkey: params.recipient, isSigner: false, isWritable: false },
+      {
+        pubkey: params.destinationTokenAccount,
+        isSigner: false,
+        isWritable: true,
+      },
+      { pubkey: params.paymentReceipt, isSigner: false, isWritable: true },
+      { pubkey: SPL_TOKEN_PROGRAM_ID, isSigner: false, isWritable: false },
+      { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+      {
+        pubkey: params.whitelistEntry ?? programId,
+        isSigner: false,
+        isWritable: false,
+      },
+    ],
+    data: Buffer.from(data),
+  });
+}
+
+export function decodePaymentReceiptAccount(
+  raw: Uint8Array,
+): DecodedPaymentReceipt {
+  if (raw.byteLength < PAYMENT_RECEIPT_MIN_BYTES) {
+    throw new Error("Account data is too short to be a PaymentReceipt.");
+  }
+  for (let i = 0; i < 8; i++) {
+    if (raw[i] !== ACCOUNT_PAYMENT_RECEIPT_DISCRIMINATOR[i]) {
+      throw new Error("Account discriminator does not match PaymentReceipt.");
+    }
+  }
+
+  let offset = 8;
+  const vaultPolicy = readPubkey(raw, offset);
+  offset += 32;
+  const agentSigner = readPubkey(raw, offset);
+  offset += 32;
+  const recipient = readPubkey(raw, offset);
+  offset += 32;
+  const tokenMint = readPubkey(raw, offset);
+  offset += 32;
+
+  const amount = readU64LE(raw, offset);
+  offset += 8;
+
+  const invoiceHash = raw.slice(offset, offset + 32);
+  offset += 32;
+
+  const uriLen = readU32LE(raw, offset);
+  offset += 4;
+  if (uriLen > MAX_URI_BYTES || offset + uriLen + 9 > raw.byteLength) {
+    throw new Error("Invalid PaymentReceipt.resource_uri length.");
+  }
+  const resourceUri = new TextDecoder("utf-8", { fatal: true }).decode(
+    raw.subarray(offset, offset + uriLen),
+  );
+  offset += uriLen;
+
+  const paidAt = readI64LE(raw, offset);
+  offset += 8;
+
+  if (offset + 1 > raw.byteLength) {
+    throw new Error("Unexpected EOF reading PaymentReceipt.bump.");
+  }
+  const bump = raw[offset]!;
+
+  return {
+    vaultPolicy,
+    agentSigner,
+    recipient,
+    tokenMint,
+    amount,
+    invoiceHash,
+    invoiceHashHex: bytesToHex(invoiceHash),
+    resourceUri,
+    paidAt,
+    bump,
+  };
 }

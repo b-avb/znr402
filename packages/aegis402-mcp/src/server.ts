@@ -52,9 +52,13 @@ export function loadKeypairFromEnvValue(raw: string): Keypair {
     try {
       jsonContent = fs.readFileSync(trimmed, "utf8");
     } catch (err: unknown) {
+      const errCode =
+        typeof err === "object" && err !== null && "code" in err
+          ? String((err as { code?: unknown }).code ?? "READ_ERROR")
+          : "READ_ERROR";
       throw new AegisConfigError(
         "INVALID_KEYPAIR",
-        `Failed to read AEGIS402_AGENT_KEYPAIR file "${trimmed}": ${err instanceof Error ? err.message : String(err)}`,
+        `Failed to read AEGIS402_AGENT_KEYPAIR file (${errCode}). Provide a valid keypair file path or a 64-byte JSON array.`,
       );
     }
   }
