@@ -25,7 +25,8 @@ import {
 } from "./types.js";
 
 const anchor =
-  (anchorPkg as unknown as { default?: typeof anchorPkg }).default ?? anchorPkg;
+  (Reflect.get(anchorPkg, "default") as typeof anchorPkg | undefined) ??
+  anchorPkg;
 const {
   AnchorError,
   AnchorProvider: AnchorProviderCtor,

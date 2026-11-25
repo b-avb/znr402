@@ -9,7 +9,10 @@
     "mcp:build": "pnpm --filter @aegis402/mcp build",
     "mcp:test": "pnpm --filter @aegis402/mcp test",
     "web:dev": "pnpm --filter @aegis402/web dev",
-    "web:build": "pnpm --filter @aegis402/web build"
+    "web:build": "pnpm --filter @aegis402/web build",
+    "web:typecheck": "pnpm --filter @aegis402/web typecheck",
+    "web:lint": "pnpm --filter @aegis402/web lint",
+    "web:test": "pnpm --filter @aegis402/web test"
   },
   "pnpm": {
     "overrides": {

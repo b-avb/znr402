@@ -1,0 +1,72 @@
+@import "@pollar/react/styles.css";
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+
+  /* Pure Matte Linear-Style Surfaces */
+  --bg-canvas: #0b0b0d;
+  --bg-surface: #08080a;
+  --bg-elevated: #121215;
+  --bg-inset: #0e0e11;
+  --bg-hover: rgba(255, 255, 255, 0.05);
+
+  /* Single-Line Dividers Only */
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --border-hairline: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --border-focus: rgba(255, 255, 255, 0.35);
+
+  /* Quiet Monochrome Typography */
+  --text-primary: #f4f4f5;
+  --text-secondary: #a1a1aa;
+  --text-muted: #71717a;
+  --text-inverse: #09090b;
+
+  /* Minimal Functional Indicators */
+  --status-protected-fg: #34d399;
+  --status-protected-bg: rgba(16, 185, 129, 0.1);
+  --status-protected-border: rgba(52, 211, 153, 0.22);
+
+  --status-policy-fg: #fbbf24;
+  --status-policy-bg: rgba(245, 158, 11, 0.1);
+  --status-policy-border: rgba(251, 191, 36, 0.22);
+
+  --status-alert-fg: #f87171;
+  --status-alert-bg: rgba(239, 68, 68, 0.1);
+  --status-alert-border: rgba(248, 113, 113, 0.24);
+
+  --accent-crypto-fg: #e4e4e7;
+  --accent-crypto-bg: rgba(255, 255, 255, 0.06);
+  --accent-crypto-border: rgba(255, 255, 255, 0.12);
+
+  /* Pollar Modal Harmonization */
+  --pollar-font-family: var(--font-sans), system-ui, -apple-system, sans-serif;
+  --pollar-brand-bg: #121215;
+  --pollar-brand-border: rgba(255, 255, 255, 0.09);
+  --pollar-brand-text: #f4f4f5;
+  --pollar-brand-muted: #71717a;
+  --pollar-brand-accent: #f4f4f5;
+  --pollar-brand-btn-primary-fg: #09090b;
+  --pollar-brand-btn-secondary-bg: #18181c;
+  --pollar-brand-btn-secondary-fg: #f4f4f5;
+  --pollar-brand-input-bg: #0b0b0d;
+  --pollar-brand-error-bg: rgba(239, 68, 68, 0.1);
+  --pollar-brand-error-border: rgba(248, 113, 113, 0.24);
+  --pollar-brand-error-text: #f87171;
+  --pollar-brand-success-text: #34d399;
+  --pollar-brand-modal-border-radius: 12px;
+  --pollar-brand-buttons-border-radius: 6px;
+  --pollar-brand-overlay-z-index: 60;
+}
+
+body {
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-sans), system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
