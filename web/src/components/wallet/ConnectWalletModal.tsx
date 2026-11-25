@@ -5,6 +5,7 @@ import { useWallet, type Wallet } from "@solana/wallet-adapter-react";
 import {
   ArrowRight,
   ArrowUpRight,
+  KeyRound,
   Sparkles,
   Wallet as WalletIcon,
   X,
@@ -19,6 +20,7 @@ export function ConnectWalletModal() {
     isConnectModalOpen,
     closeConnectModal,
     openPollarLogin,
+    connectSandboxSigner,
     isPollarReady,
     storageDegraded,
   } = useOwnerWallet();
@@ -103,7 +105,6 @@ export function ConnectWalletModal() {
       onClose={closeConnectModal}
       titleId="connect-wallet-title"
     >
-      {/* Clean Single-Line Header */}
       <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-3.5">
         <h2
           id="connect-wallet-title"
@@ -122,7 +123,6 @@ export function ConnectWalletModal() {
         </button>
       </div>
 
-      {/* Flat Command List — Zero Nested Cards, Zero Colored Pills */}
       <div className="divide-y divide-white/[0.06]">
         {storageDegraded ? (
           <div role="status" className="px-4 py-2.5 text-[12px] text-amber-300">
@@ -223,6 +223,33 @@ export function ConnectWalletModal() {
             </button>
           );
         })}
+
+        {/* Zero-Extension Judge Sandbox Signer */}
+        <button
+          type="button"
+          onClick={connectSandboxSigner}
+          className="group flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors hover:bg-white/[0.04] focus-visible:outline-none focus-visible:bg-white/[0.05]"
+        >
+          <span className="flex min-w-0 items-center gap-3">
+            <KeyRound
+              className="h-4 w-4 shrink-0 text-zinc-400"
+              aria-hidden="true"
+            />
+            <span className="min-w-0">
+              <span className="block text-[13px] font-medium text-zinc-200">
+                Devnet Sandbox Signer
+              </span>
+              <span className="block text-[12px] text-zinc-500">
+                Instant browser keypair · No extension
+              </span>
+            </span>
+          </span>
+
+          <ArrowRight
+            className="h-3.5 w-3.5 shrink-0 text-zinc-500 transition-transform group-hover:translate-x-0.5 group-hover:text-zinc-200"
+            aria-hidden="true"
+          />
+        </button>
       </div>
 
       <div className="border-t border-white/[0.06] px-4 py-2.5 text-[11px] text-zinc-500">

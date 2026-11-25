@@ -6,14 +6,19 @@ import {
   Layers,
   LogOut,
   ShieldCheck,
+  SlidersHorizontal,
   X,
 } from "lucide-react";
 import { AegisLogo } from "@/components/ui/AegisLogo";
 import { PUBLIC_APP_CONFIG } from "@/config/env";
-import { useOwnerWallet } from "@/hooks/useOwnerWallet";
 import { explorerAddressUrl, shortenAddress } from "@/lib/format";
+import { useOwnerWallet } from "@/hooks/useOwnerWallet";
 
-export type WorkspaceSection = "overview" | "addresses" | "security";
+export type WorkspaceSection =
+  | "overview"
+  | "policy"
+  | "addresses"
+  | "security";
 
 interface AppSidebarProps {
   readonly activeSection: WorkspaceSection;
@@ -28,6 +33,7 @@ const NAV_ITEMS: ReadonlyArray<{
   readonly icon: typeof Layers;
 }> = [
   { id: "overview", label: "Overview", icon: Layers },
+  { id: "policy", label: "Policy", icon: SlidersHorizontal },
   { id: "addresses", label: "Addresses", icon: KeyRound },
   { id: "security", label: "Security", icon: ShieldCheck },
 ];
@@ -43,18 +49,13 @@ function SidebarContent({
   readonly onCloseMobile: () => void;
   readonly showMobileClose: boolean;
 }) {
-  const {
-    connected,
-    address,
-    providerLabel,
-    disconnectAll,
-  } = useOwnerWallet();
+  const { connected, address, providerLabel, disconnectAll } =
+    useOwnerWallet();
 
   const shortProvider = providerLabel.split("·")[0]?.trim() ?? providerLabel;
 
   return (
     <div className="flex h-full flex-col bg-[#08080A] text-zinc-100">
-      {/* Brand Row */}
       <div className="flex h-14 items-center justify-between px-4">
         <div className="flex items-center gap-2.5">
           <AegisLogo className="h-[18px] w-[18px] text-zinc-100" />
@@ -75,7 +76,6 @@ function SidebarContent({
         ) : null}
       </div>
 
-      {/* Primary Navigation */}
       <nav aria-label="Primary" className="flex-1 space-y-0.5 px-2.5 pt-2">
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
@@ -110,8 +110,7 @@ function SidebarContent({
         })}
       </nav>
 
-      {/* Quiet Bottom Footer */}
-      <div className="border-t border-white/[0.06] px-4 py-3.5 space-y-3">
+      <div className="space-y-3 border-t border-white/[0.06] px-4 py-3.5">
         <a
           href={explorerAddressUrl(
             PUBLIC_APP_CONFIG.aegisProgramIdBase58,
@@ -158,9 +157,7 @@ function SidebarContent({
             </button>
           </div>
         ) : (
-          <div className="text-[12px] text-zinc-600">
-            Owner not connected
-          </div>
+          <div className="text-[12px] text-zinc-600">Owner not connected</div>
         )}
       </div>
     </div>
@@ -175,7 +172,6 @@ export function AppSidebar({
 }: AppSidebarProps) {
   return (
     <>
-      {/* Desktop Fixed Sidebar */}
       <aside className="hidden md:sticky md:top-0 md:flex md:h-dvh md:w-[224px] md:shrink-0 md:flex-col md:border-r md:border-white/[0.06]">
         <SidebarContent
           activeSection={activeSection}
@@ -185,7 +181,6 @@ export function AppSidebar({
         />
       </aside>
 
-      {/* Mobile Drawer */}
       {mobileOpen ? (
         <div
           className="fixed inset-0 z-40 flex bg-black/65 backdrop-blur-xs md:hidden"

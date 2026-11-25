@@ -1,5 +1,3 @@
-const LAMPORTS_PER_SOL_BIGINT = 1_000_000_000n;
-
 export function shortenAddress(address: string, visibleChars = 4): string {
   const trimmed = address.trim();
   if (trimmed.length === 0) {
@@ -19,22 +17,61 @@ export function formatLamportsToSol(
   if (lamports === null) {
     return null;
   }
-  const safeDigits = Math.max(0, Math.min(9, Math.trunc(fractionDigits)));
-  const isNegative = lamports < 0n;
-  const absLamports = isNegative ? -lamports : lamports;
+  return formatTokenUnits(lamports, 9, fractionDigits);
+}
 
-  const wholeSol = absLamports / LAMPORTS_PER_SOL_BIGINT;
-  const remainder = absLamports % LAMPORTS_PER_SOL_BIGINT;
+export function formatTokenUnits(
+  rawUnits: bigint | null,
+  decimals = 6,
+  fractionDigits = 2,
+): string {
+  if (rawUnits === null) {
+    return "0.00";
+  }
+  const safeDecimals = Math.max(0, Math.min(18, Math.trunc(decimals)));
+  const safeDigits = Math.max(
+    0,
+    Math.min(safeDecimals, Math.trunc(fractionDigits)),
+  );
+  const scale = 10n ** BigInt(safeDecimals);
+  const isNegative = rawUnits < 0n;
+  const absUnits = isNegative ? -rawUnits : rawUnits;
+
+  const whole = absUnits / scale;
+  const remainder = absUnits % scale;
 
   if (safeDigits === 0) {
-    return `${isNegative ? "-" : ""}${wholeSol.toString()}`;
+    return `${isNegative ? "-" : ""}${whole.toString()}`;
   }
 
   const paddedFraction = remainder
     .toString()
-    .padStart(9, "0")
+    .padStart(safeDecimals, "0")
     .slice(0, safeDigits);
-  return `${isNegative ? "-" : ""}${wholeSol.toString()}.${paddedFraction}`;
+  return `${isNegative ? "-" : ""}${whole.toString()}.${paddedFraction}`;
+}
+
+export function parseTokenUnits(
+  input: string,
+  decimals = 6,
+): bigint | null {
+  const trimmed = input.trim();
+  if (!/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    return null;
+  }
+
+  const safeDecimals = Math.max(0, Math.min(18, Math.trunc(decimals)));
+  const [wholePart = "0", fractionPart = ""] = trimmed.split(".");
+  if (fractionPart.length > safeDecimals) {
+    return null;
+  }
+
+  const paddedFraction = fractionPart.padEnd(safeDecimals, "0");
+  const scale = 10n ** BigInt(safeDecimals);
+  return (
+    BigInt(wholePart) * scale +
+    (paddedFraction.length > 0 ? BigInt(paddedFraction) : 0n)
+  );
 }
 
 export function explorerAddressUrl(
@@ -43,6 +80,18 @@ export function explorerAddressUrl(
 ): string {
   const encodedAddress = encodeURIComponent(address.trim());
   const baseUrl = `https://explorer.solana.com/address/${encodedAddress}`;
+  if (cluster === "mainnet-beta") {
+    return baseUrl;
+  }
+  return `${baseUrl}?cluster=devnet`;
+}
+
+export function explorerTxUrl(
+  signature: string,
+  cluster: "devnet" | "mainnet-beta" | "custom" = "devnet",
+): string {
+  const encodedSig = encodeURIComponent(signature.trim());
+  const baseUrl = `https://explorer.solana.com/tx/${encodedSig}`;
   if (cluster === "mainnet-beta") {
     return baseUrl;
   }

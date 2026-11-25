@@ -1,6 +1,7 @@
 "use client";
 
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
+import { type Keypair, VersionedTransaction } from "@solana/web3.js";
 import {
   createContext,
   type ReactNode,
@@ -11,6 +12,11 @@ import {
   useState,
 } from "react";
 import { PUBLIC_APP_CONFIG } from "@/config/env";
+import {
+  activateSandboxOwnerKeypair,
+  deactivateSandboxOwnerKeypair,
+  loadActiveSandboxOwnerKeypair,
+} from "@/lib/browser-signers";
 import { formatLamportsToSol } from "@/lib/format";
 import {
   DEFAULT_VAULT_NAME,
@@ -27,10 +33,10 @@ import type {
 } from "@/types/wallet";
 
 const SIGNING_ERR_EMBEDDED =
-  "Your Pollar email/passkey session is active for vault inspection and funding. Connect Phantom or Solflare (or Pollar SIWS) to sign on-chain policy transactions.";
+  "Your Pollar email/passkey session is active for vault inspection and funding. Switch to Phantom, Solflare, or Devnet Sandbox Signer to sign on-chain policy transactions.";
 
 const SIGNING_ERR_NONE =
-  "No owner wallet is connected. Connect via Pollar or a Solana browser wallet first.";
+  "No owner wallet is connected. Connect via Pollar, a Solana browser wallet, or Devnet Sandbox Signer first.";
 
 const OwnerSessionContext = createContext<OwnerSessionContextValue | null>(
   null,
@@ -46,6 +52,7 @@ export function OwnerSessionProvider({ children }: OwnerSessionProviderProps) {
   const pollar = usePollarBridge();
 
   const [vaultName, setVaultName] = useState<string>(DEFAULT_VAULT_NAME);
+  const [sandboxKeypair, setSandboxKeypair] = useState<Keypair | null>(null);
   const [solBalanceLamports, setSolBalanceLamports] = useState<bigint | null>(
     null,
   );
@@ -53,6 +60,13 @@ export function OwnerSessionProvider({ children }: OwnerSessionProviderProps) {
   const [balanceError, setBalanceError] = useState<string | null>(null);
   const [refreshNonce, setRefreshNonce] = useState<number>(0);
   const [isConnectModalOpen, setIsConnectModalOpen] = useState<boolean>(false);
+
+  useEffect(() => {
+    const stored = loadActiveSandboxOwnerKeypair();
+    if (stored) {
+      setSandboxKeypair(stored);
+    }
+  }, []);
 
   const pollarPublicKey = useMemo(
     () => tryParsePublicKey(pollar.solanaAddress),
@@ -95,6 +109,18 @@ export function OwnerSessionProvider({ children }: OwnerSessionProviderProps) {
       };
     }
 
+    if (sandboxKeypair) {
+      return {
+        connected: true,
+        verified: true,
+        publicKey: sandboxKeypair.publicKey,
+        address: sandboxKeypair.publicKey.toBase58(),
+        authSource: "devnet-sandbox" as OwnerAuthSource,
+        providerLabel: "Sandbox · Ephemeral Owner",
+        canSignAnchorTransactions: true,
+      };
+    }
+
     return {
       connected: false,
       verified: false,
@@ -114,6 +140,7 @@ export function OwnerSessionProvider({ children }: OwnerSessionProviderProps) {
     pollar.solanaWalletInfo,
     pollar.getClient,
     pollarPublicKey,
+    sandboxKeypair,
   ]);
 
   useEffect(() => {
@@ -198,12 +225,28 @@ export function OwnerSessionProvider({ children }: OwnerSessionProviderProps) {
 
   const openPollarLogin = useCallback(() => {
     setIsConnectModalOpen(false);
+    deactivateSandboxOwnerKeypair();
+    setSandboxKeypair(null);
     if (walletAdapter.connected) {
       Promise.resolve(walletAdapter.disconnect()).catch(() => {
         // Ignore adapter disconnect errors when switching to Pollar.
       });
     }
     pollar.openLoginModal();
+  }, [walletAdapter, pollar]);
+
+  const connectSandboxSigner = useCallback(() => {
+    setIsConnectModalOpen(false);
+    if (walletAdapter.connected) {
+      Promise.resolve(walletAdapter.disconnect()).catch(() => {
+        // Ignore adapter disconnect errors when switching to Sandbox Signer.
+      });
+    }
+    if (pollar.isAuthenticated) {
+      pollar.logout();
+    }
+    const kp = activateSandboxOwnerKeypair();
+    setSandboxKeypair(kp);
   }, [walletAdapter, pollar]);
 
   const openPollarRamp = useCallback(() => {
@@ -215,6 +258,8 @@ export function OwnerSessionProvider({ children }: OwnerSessionProviderProps) {
   }, [pollar]);
 
   const disconnectAll = useCallback(async () => {
+    deactivateSandboxOwnerKeypair();
+    setSandboxKeypair(null);
     const tasks: Promise<unknown>[] = [];
     if (walletAdapter.connected) {
       tasks.push(walletAdapter.disconnect());
@@ -244,6 +289,15 @@ export function OwnerSessionProvider({ children }: OwnerSessionProviderProps) {
         return decodeSignedTransactionBase64(signedBase64, transaction);
       }
 
+      if (sandboxKeypair) {
+        if (transaction instanceof VersionedTransaction) {
+          transaction.sign([sandboxKeypair]);
+        } else {
+          transaction.partialSign(sandboxKeypair);
+        }
+        return transaction;
+      }
+
       if (
         pollar.isAuthenticated &&
         pollar.solanaWalletInfo?.custody === "internal"
@@ -253,7 +307,7 @@ export function OwnerSessionProvider({ children }: OwnerSessionProviderProps) {
 
       throw new Error(SIGNING_ERR_NONE);
     },
-    [walletAdapter, pollar],
+    [walletAdapter, pollar, sandboxKeypair],
   );
 
   const contextValue = useMemo<OwnerSessionContextValue>(
@@ -287,6 +341,7 @@ export function OwnerSessionProvider({ children }: OwnerSessionProviderProps) {
       openPollarRamp,
       openPollarWalletBalance,
       openSolanaWalletModal: openConnectModal,
+      connectSandboxSigner,
       refreshSolBalance,
       disconnectAll,
       signOwnerTransaction,
@@ -310,6 +365,7 @@ export function OwnerSessionProvider({ children }: OwnerSessionProviderProps) {
       openPollarLogin,
       openPollarRamp,
       openPollarWalletBalance,
+      connectSandboxSigner,
       refreshSolBalance,
       disconnectAll,
       signOwnerTransaction,

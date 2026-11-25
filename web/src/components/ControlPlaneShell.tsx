@@ -9,6 +9,7 @@ import {
 import { Button } from "@/components/ui/Button";
 import { AddressesView } from "@/components/views/AddressesView";
 import { OverviewView } from "@/components/views/OverviewView";
+import { PolicyView } from "@/components/views/PolicyView";
 import { SecurityView } from "@/components/views/SecurityView";
 import { ConnectWalletModal } from "@/components/wallet/ConnectWalletModal";
 import { useOwnerWallet } from "@/hooks/useOwnerWallet";
@@ -16,6 +17,7 @@ import { shortenAddress } from "@/lib/format";
 
 const SECTION_LABELS: Record<WorkspaceSection, string> = {
   overview: "Overview",
+  policy: "Policy",
   addresses: "Addresses",
   security: "Security",
 };
@@ -37,7 +39,6 @@ export function ControlPlaneShell() {
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Quiet Thin Workspace Header */}
         <header className="flex h-14 items-center justify-between border-b border-white/[0.06] px-5 sm:px-8 lg:px-10">
           <div className="flex items-center gap-2.5 text-[13px]">
             <button
@@ -75,10 +76,11 @@ export function ControlPlaneShell() {
           </div>
         </header>
 
-        {/* Open Calm Canvas */}
         <main className="flex-1 px-5 py-8 sm:px-8 sm:py-10 lg:px-12 lg:py-12">
           {activeSection === "overview" ? (
             <OverviewView onNavigate={setActiveSection} />
+          ) : activeSection === "policy" ? (
+            <PolicyView />
           ) : activeSection === "addresses" ? (
             <AddressesView />
           ) : (

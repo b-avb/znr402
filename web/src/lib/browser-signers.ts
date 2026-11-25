@@ -1,0 +1,110 @@
+import { Keypair } from "@solana/web3.js";
+import bs58 from "bs58";
+
+const AGENT_SESSION_STORAGE_KEY = "aegis402:agent_session_key_v1";
+const SANDBOX_OWNER_STORAGE_KEY = "aegis402:sandbox_owner_key_v1";
+
+let memoryAgentKeypair: Keypair | null = null;
+let memorySandboxOwnerKeypair: Keypair | null = null;
+
+function readKeypairFromSessionStorage(storageKey: string): Keypair | null {
+  if (typeof window === "undefined") {
+    return null;
+  }
+  try {
+    const raw = window.sessionStorage.getItem(storageKey);
+    if (!raw) {
+      return null;
+    }
+    const secretBytes = bs58.decode(raw);
+    if (secretBytes.byteLength !== 64) {
+      return null;
+    }
+    return Keypair.fromSecretKey(secretBytes);
+  } catch {
+    return null;
+  }
+}
+
+function writeKeypairToSessionStorage(
+  storageKey: string,
+  keypair: Keypair,
+): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  try {
+    window.sessionStorage.setItem(storageKey, bs58.encode(keypair.secretKey));
+  } catch {
+    // Restricted storage context; in-memory fallback remains active.
+  }
+}
+
+function removeKeypairFromSessionStorage(storageKey: string): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  try {
+    window.sessionStorage.removeItem(storageKey);
+  } catch {
+    // Ignore storage removal errors.
+  }
+}
+
+/**
+ * Returns the tab-isolated ephemeral AI agent session signer (`agent_signer`).
+ * Strictly distinct from the human owner wallet key.
+ */
+export function getOrCreateAgentSessionKeypair(): Keypair {
+  if (memoryAgentKeypair) {
+    return memoryAgentKeypair;
+  }
+  const stored = readKeypairFromSessionStorage(AGENT_SESSION_STORAGE_KEY);
+  if (stored) {
+    memoryAgentKeypair = stored;
+    return stored;
+  }
+  const generated = Keypair.generate();
+  memoryAgentKeypair = generated;
+  writeKeypairToSessionStorage(AGENT_SESSION_STORAGE_KEY, generated);
+  return generated;
+}
+
+/**
+ * Loads an active Devnet Sandbox Owner signer if the user explicitly enabled it.
+ */
+export function loadActiveSandboxOwnerKeypair(): Keypair | null {
+  if (memorySandboxOwnerKeypair) {
+    return memorySandboxOwnerKeypair;
+  }
+  const stored = readKeypairFromSessionStorage(SANDBOX_OWNER_STORAGE_KEY);
+  if (stored) {
+    memorySandboxOwnerKeypair = stored;
+    return stored;
+  }
+  return null;
+}
+
+/**
+ * Activates an isolated browser Ed25519 owner keypair for instant zero-extension
+ * Devnet evaluation by judges (never shares secret bytes with `agent_signer`).
+ */
+export function activateSandboxOwnerKeypair(): Keypair {
+  const existing = loadActiveSandboxOwnerKeypair();
+  if (existing) {
+    return existing;
+  }
+  const agentPk = getOrCreateAgentSessionKeypair().publicKey;
+  let candidate = Keypair.generate();
+  while (candidate.publicKey.equals(agentPk)) {
+    candidate = Keypair.generate();
+  }
+  memorySandboxOwnerKeypair = candidate;
+  writeKeypairToSessionStorage(SANDBOX_OWNER_STORAGE_KEY, candidate);
+  return candidate;
+}
+
+export function deactivateSandboxOwnerKeypair(): void {
+  memorySandboxOwnerKeypair = null;
+  removeKeypairFromSessionStorage(SANDBOX_OWNER_STORAGE_KEY);
+}

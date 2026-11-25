@@ -7,7 +7,8 @@ import type {
 export type OwnerAuthSource =
   | "pollar-embedded"
   | "pollar-external"
-  | "solana-wallet-adapter";
+  | "solana-wallet-adapter"
+  | "devnet-sandbox";
 
 export type SignableSolanaTransaction = Transaction | VersionedTransaction;
 
@@ -60,6 +61,7 @@ export interface OwnerSessionContextValue extends OwnerSessionState {
   openPollarRamp: () => void;
   openPollarWalletBalance: () => void;
   openSolanaWalletModal: () => void;
+  connectSandboxSigner: () => void;
   refreshSolBalance: () => Promise<void>;
   disconnectAll: () => Promise<void>;
   signOwnerTransaction: <T extends SignableSolanaTransaction>(

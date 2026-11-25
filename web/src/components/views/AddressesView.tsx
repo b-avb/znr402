@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/Button";
 import { PUBLIC_APP_CONFIG } from "@/config/env";
 import { utf8ByteLength } from "@/lib/format";
 import { useOwnerWallet } from "@/hooks/useOwnerWallet";
+import { useVaultControl } from "@/hooks/useVaultControl";
 
 export function AddressesView() {
   const {
@@ -15,6 +16,8 @@ export function AddressesView() {
     setVaultName,
     openConnectModal,
   } = useOwnerWallet();
+
+  const { faucetMeta } = useVaultControl();
 
   const byteCount = utf8ByteLength(vaultName);
 
@@ -99,6 +102,15 @@ export function AddressesView() {
               showFullOnDesktop
             />
           </>
+        ) : null}
+
+        {faucetMeta.dusdcMint ? (
+          <AddressRow
+            label="Devnet USDC Mint (dUSDC)"
+            meta="6-decimal SPL test token mint"
+            address={faucetMeta.dusdcMint}
+            showFullOnDesktop
+          />
         ) : null}
 
         <AddressRow
