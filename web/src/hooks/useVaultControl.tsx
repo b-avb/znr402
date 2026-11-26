@@ -13,6 +13,7 @@ import {
 } from "react";
 import { PUBLIC_APP_CONFIG } from "@/config/env";
 import { useOwnerWallet } from "@/hooks/useOwnerWallet";
+import { formatBlockchainError } from "@/lib/aegis-errors";
 import { getOrCreateAgentSessionKeypair } from "@/lib/browser-signers";
 import { formatTokenUnits } from "@/lib/format";
 import {
@@ -23,10 +24,19 @@ import {
   buildUpdatePolicyInstruction,
   buildWithdrawOwnerInstruction,
   computeRemainingDailyBudget,
-  decodeSplTokenAccount,
-  decodeVaultPolicyAccount,
   deriveAssociatedTokenAddress,
 } from "@/lib/vault-codec";
+import {
+  type FaucetMetadata,
+  fetchFaucetMetadata,
+  fetchVaultOnChainSnapshot,
+  requestBootstrapSol,
+  requestMintJudgeDusdc,
+  signAndConfirmOwnerTransaction,
+  subscribeVaultOnChainAccounts,
+} from "@/lib/vault-service";
+
+export { formatBlockchainError, type FaucetMetadata };
 
 export const DEFAULT_MAX_PER_TX_RAW = 5_000_000n; // 5.00 dUSDC
 export const DEFAULT_DAILY_CAP_RAW = 25_000_000n; // 25.00 dUSDC
@@ -37,13 +47,6 @@ export type VaultActionKind =
   | "freeze"
   | "policy"
   | "withdraw";
-
-export interface FaucetMetadata {
-  readonly configured: boolean;
-  readonly dusdcMint: string | null;
-  readonly decimals: number;
-  readonly defaultMerchant: string | null;
-}
 
 export interface PolicyDraftInput {
   readonly maxPerTxRaw: bigint;
@@ -76,49 +79,6 @@ export interface VaultControlContextValue {
   readonly setVaultFreeze: (nextFrozen: boolean) => Promise<void>;
   readonly updateVaultPolicy: (input: PolicyDraftInput) => Promise<void>;
   readonly withdrawToOwner: (amountRaw: bigint) => Promise<void>;
-}
-
-const AEGIS_ERROR_MESSAGES: Readonly<Record<number, string>> = {
-  6000: "Vault name must be 1–32 UTF-8 bytes.",
-  6001: "Daily cap must be greater than or equal to the per-transaction limit.",
-  6002: "Allowlist exceeds the maximum of 16 inline addresses.",
-  6003: "Vault is currently frozen.",
-  6004: "Unauthorized agent signer.",
-  6005: "Only the vault owner wallet can authorize this instruction.",
-  6006: "Amount must be greater than zero.",
-  6007: "Blocked by Aegis402: amount exceeds per-transaction cap.",
-  6008: "Blocked by Aegis402: recipient is not in the vault allowlist.",
-  6009: "Blocked by Aegis402: transfer exceeds 24-hour rolling spending cap.",
-  6010: "Arithmetic overflow in vault accounting.",
-  6011: "Vault token account mismatch.",
-  6012: "Token mint mismatch.",
-  6013: "Destination token account owner does not match recipient.",
-  6014: "Resource URI exceeds 128 bytes.",
-  6015: "Quarantine reason exceeds 128 bytes.",
-  6016: "Quarantine request does not belong to this vault policy.",
-  6017: "Quarantine request has already been resolved.",
-  6018: "Destination token account cannot be the vault token account.",
-  6019: "Invalid agent signer address.",
-  6020: "Allowlist cannot contain the default zero address.",
-  6021: "Duplicate address in allowlist.",
-  6022: "Provided destination account is not an initialized SPL token account.",
-  6023: "Destination token account is not owned by the SPL Token program.",
-  6024: "Quarantine request ID does not match expected sequence.",
-  6025: "Quarantine request must be resolved before it can be closed.",
-  6026: "Whitelist entry does not belong to this vault policy.",
-};
-
-export function formatBlockchainError(err: unknown): string {
-  const raw = err instanceof Error ? err.message : String(err);
-  const customCodeMatch = /custom program error:\s*0x([0-9a-fA-F]+)/i.exec(raw);
-  if (customCodeMatch?.[1]) {
-    const code = Number.parseInt(customCodeMatch[1], 16);
-    const mapped = AEGIS_ERROR_MESSAGES[code];
-    if (mapped) {
-      return mapped;
-    }
-  }
-  return raw;
 }
 
 const VaultControlContext = createContext<VaultControlContextValue | null>(
@@ -165,27 +125,18 @@ export function VaultControlProvider({
   const [lastActionLabel, setLastActionLabel] = useState<string | null>(null);
 
   useEffect(() => {
-    const kp = getOrCreateAgentSessionKeypair();
-    setSessionAgentAddress(kp.publicKey.toBase58());
+    setSessionAgentAddress(
+      getOrCreateAgentSessionKeypair().publicKey.toBase58(),
+    );
   }, []);
 
   useEffect(() => {
     let cancelled = false;
     setFaucetMetaLoading(true);
-    fetch("/api/faucet", { method: "GET" })
-      .then(async (res) => {
-        const json = (await res.json()) as Partial<FaucetMetadata>;
+    fetchFaucetMetadata()
+      .then((meta) => {
         if (!cancelled) {
-          setFaucetMeta({
-            configured: Boolean(json.configured),
-            dusdcMint:
-              typeof json.dusdcMint === "string" ? json.dusdcMint : null,
-            decimals: typeof json.decimals === "number" ? json.decimals : 6,
-            defaultMerchant:
-              typeof json.defaultMerchant === "string"
-                ? json.defaultMerchant
-                : null,
-          });
+          setFaucetMeta(meta);
           setFaucetMetaLoading(false);
         }
       })
@@ -212,105 +163,49 @@ export function VaultControlProvider({
     let cancelled = false;
     setVaultLoading(true);
 
-    const policyPk = new PublicKey(vaultPreview.vaultPolicy);
-    const vaultTokenPk = new PublicKey(vaultPreview.vaultTokenAccount);
-
-    const fetchState = async () => {
-      try {
-        const [policyInfo, vaultTokenInfo] =
-          await connection.getMultipleAccountsInfo(
-            [policyPk, vaultTokenPk],
-            "confirmed",
-          );
-
-        if (cancelled) {
-          return;
+    fetchVaultOnChainSnapshot({
+      connection,
+      ownerPublicKey,
+      vaultPreview,
+      fallbackMint: faucetMeta.dusdcMint,
+    })
+      .then((snapshot) => {
+        if (!cancelled) {
+          setOnChainPolicy(snapshot.onChainPolicy);
+          setVaultDusdcRaw(snapshot.vaultDusdcRaw);
+          setOwnerDusdcRaw(snapshot.ownerDusdcRaw);
         }
-
-        const decodedPolicy = policyInfo
-          ? decodeVaultPolicyAccount(policyInfo.data)
-          : null;
-        const decodedVaultToken = vaultTokenInfo
-          ? decodeSplTokenAccount(vaultTokenInfo.data)
-          : null;
-
-        setOnChainPolicy(decodedPolicy);
-        setVaultDusdcRaw(decodedVaultToken ? decodedVaultToken.amount : null);
-
-        const activeMintStr =
-          decodedPolicy?.tokenMint.toBase58() ?? faucetMeta.dusdcMint;
-        if (activeMintStr) {
-          const ownerAta = deriveAssociatedTokenAddress(
-            ownerPublicKey,
-            new PublicKey(activeMintStr),
-          );
-          const ownerAtaInfo = await connection.getAccountInfo(
-            ownerAta,
-            "confirmed",
-          );
-          if (!cancelled) {
-            setOwnerDusdcRaw(
-              ownerAtaInfo ? decodeSplTokenAccount(ownerAtaInfo.data).amount : 0n,
-            );
-          }
-        } else {
-          setOwnerDusdcRaw(null);
-        }
-      } catch {
+      })
+      .catch(() => {
         if (!cancelled) {
           setOnChainPolicy(null);
           setVaultDusdcRaw(null);
         }
-      } finally {
+      })
+      .finally(() => {
         if (!cancelled) {
           setVaultLoading(false);
         }
-      }
-    };
+      });
 
-    void fetchState();
-
-    const subIds: number[] = [];
-    try {
-      subIds.push(
-        connection.onAccountChange(
-          policyPk,
-          (info) => {
-            if (!cancelled) {
-              try {
-                setOnChainPolicy(decodeVaultPolicyAccount(info.data));
-              } catch {
-                // Ignore malformed intermediate updates.
-              }
-            }
-          },
-          "confirmed",
-        ),
-      );
-      subIds.push(
-        connection.onAccountChange(
-          vaultTokenPk,
-          (info) => {
-            if (!cancelled) {
-              try {
-                setVaultDusdcRaw(decodeSplTokenAccount(info.data).amount);
-              } catch {
-                // Ignore malformed intermediate updates.
-              }
-            }
-          },
-          "confirmed",
-        ),
-      );
-    } catch {
-      // WebSocket subscriptions are best-effort.
-    }
+    const unsubscribe = subscribeVaultOnChainAccounts({
+      connection,
+      vaultPreview,
+      onPolicyChange: (policy) => {
+        if (!cancelled) {
+          setOnChainPolicy(policy);
+        }
+      },
+      onVaultBalanceChange: (amount) => {
+        if (!cancelled) {
+          setVaultDusdcRaw(amount);
+        }
+      },
+    });
 
     return () => {
       cancelled = true;
-      for (const id of subIds) {
-        connection.removeAccountChangeListener(id).catch(() => {});
-      }
+      unsubscribe();
     };
   }, [
     connected,
@@ -330,39 +225,6 @@ export function VaultControlProvider({
     setActionError(null);
   }, []);
 
-  const signAndConfirm = useCallback(
-    async (tx: Transaction): Promise<string> => {
-      if (!ownerPublicKey) {
-        throw new Error("Connect an owner wallet first.");
-      }
-      const latestBlockhash =
-        await connection.getLatestBlockhash("confirmed");
-      tx.feePayer = ownerPublicKey;
-      tx.recentBlockhash = latestBlockhash.blockhash;
-
-      const signed = await signOwnerTransaction(tx);
-      const rawBytes = signed.serialize();
-      const signature = await connection.sendRawTransaction(rawBytes, {
-        preflightCommitment: "confirmed",
-      });
-      const confirmation = await connection.confirmTransaction(
-        {
-          signature,
-          blockhash: latestBlockhash.blockhash,
-          lastValidBlockHeight: latestBlockhash.lastValidBlockHeight,
-        },
-        "confirmed",
-      );
-      if (confirmation.value.err) {
-        throw new Error(
-          `Transaction failed on-chain: ${JSON.stringify(confirmation.value.err)}`,
-        );
-      }
-      return signature;
-    },
-    [connection, ownerPublicKey, signOwnerTransaction],
-  );
-
   const ensureOwnerGasIfNeeded = useCallback(async () => {
     if (!ownerPublicKey || !faucetMeta.configured) {
       return;
@@ -370,29 +232,53 @@ export function VaultControlProvider({
     if (solBalanceLamports !== null && solBalanceLamports >= 15_000_000n) {
       return;
     }
-    const res = await fetch("/api/faucet", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        mode: "bootstrap-sol",
-        ownerAddress: ownerPublicKey.toBase58(),
-        agentAddress: sessionAgentAddress || undefined,
-      }),
+    await requestBootstrapSol({
+      ownerAddress: ownerPublicKey.toBase58(),
+      agentAddress: sessionAgentAddress || undefined,
     });
-    if (!res.ok) {
-      const errBody = (await res.json().catch(() => ({}))) as {
-        error?: string;
-      };
-      throw new Error(
-        errBody.error ?? "Unable to bootstrap Devnet SOL for vault creation.",
-      );
-    }
   }, [
     ownerPublicKey,
     faucetMeta.configured,
     solBalanceLamports,
     sessionAgentAddress,
   ]);
+
+  const runOwnerTxAction = useCallback(
+    async (
+      kind: VaultActionKind,
+      label: string,
+      buildTx: () => Transaction,
+    ) => {
+      if (!ownerPublicKey) {
+        return;
+      }
+      setActionPending(kind);
+      setActionError(null);
+      try {
+        await ensureOwnerGasIfNeeded();
+        const sig = await signAndConfirmOwnerTransaction({
+          connection,
+          ownerPublicKey,
+          tx: buildTx(),
+          signOwnerTransaction,
+        });
+        setLastSignature(sig);
+        setLastActionLabel(label);
+        await refreshVaultState();
+      } catch (err: unknown) {
+        setActionError(formatBlockchainError(err));
+      } finally {
+        setActionPending(null);
+      }
+    },
+    [
+      ownerPublicKey,
+      ensureOwnerGasIfNeeded,
+      connection,
+      signOwnerTransaction,
+      refreshVaultState,
+    ],
+  );
 
   const initializeVault = useCallback(
     async (override?: Partial<PolicyDraftInput>) => {
@@ -407,53 +293,42 @@ export function VaultControlProvider({
         return;
       }
 
-      setActionPending("initialize");
-      setActionError(null);
-
-      try {
-        await ensureOwnerGasIfNeeded();
-
-        const agentSigner =
-          override?.agentSigner ??
-          (sessionAgentAddress
-            ? new PublicKey(sessionAgentAddress)
-            : getOrCreateAgentSessionKeypair().publicKey);
-
-        const defaultAllowlist = faucetMeta.defaultMerchant
+      const agentSigner =
+        override?.agentSigner ??
+        (sessionAgentAddress
+          ? new PublicKey(sessionAgentAddress)
+          : getOrCreateAgentSessionKeypair().publicKey);
+      const initialWhitelist =
+        override?.whitelist ??
+        (faucetMeta.defaultMerchant
           ? [new PublicKey(faucetMeta.defaultMerchant)]
-          : [];
-        const initialWhitelist = override?.whitelist ?? defaultAllowlist;
+          : []);
 
-        const ix = buildInitializeVaultInstruction({
-          owner: ownerPublicKey,
-          tokenMint: new PublicKey(faucetMeta.dusdcMint),
-          vaultName: vaultPreview.vaultName,
-          agentSigner,
-          maxPerTx: override?.maxPerTxRaw ?? DEFAULT_MAX_PER_TX_RAW,
-          dailyCap: override?.dailyCapRaw ?? DEFAULT_DAILY_CAP_RAW,
-          initialWhitelist,
-          programId: PUBLIC_APP_CONFIG.aegisProgramId,
-        });
-
-        const sig = await signAndConfirm(new Transaction().add(ix));
-        setLastSignature(sig);
-        setLastActionLabel("Vault initialized on Devnet");
-        await refreshVaultState();
-      } catch (err: unknown) {
-        setActionError(formatBlockchainError(err));
-      } finally {
-        setActionPending(null);
-      }
+      await runOwnerTxAction(
+        "initialize",
+        "Vault initialized on Devnet",
+        () =>
+          new Transaction().add(
+            buildInitializeVaultInstruction({
+              owner: ownerPublicKey,
+              tokenMint: new PublicKey(faucetMeta.dusdcMint!),
+              vaultName: vaultPreview.vaultName,
+              agentSigner,
+              maxPerTx: override?.maxPerTxRaw ?? DEFAULT_MAX_PER_TX_RAW,
+              dailyCap: override?.dailyCapRaw ?? DEFAULT_DAILY_CAP_RAW,
+              initialWhitelist,
+              programId: PUBLIC_APP_CONFIG.aegisProgramId,
+            }),
+          ),
+      );
     },
     [
       ownerPublicKey,
       vaultPreview,
       faucetMeta.dusdcMint,
       faucetMeta.defaultMerchant,
-      ensureOwnerGasIfNeeded,
       sessionAgentAddress,
-      signAndConfirm,
-      refreshVaultState,
+      runOwnerTxAction,
     ],
   );
 
@@ -462,30 +337,15 @@ export function VaultControlProvider({
       setActionError("Connect an owner wallet first.");
       return;
     }
-
     setActionPending("faucet");
     setActionError(null);
-
     try {
-      const res = await fetch("/api/faucet", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          mode: "mint-dusdc",
-          ownerAddress: ownerPublicKey.toBase58(),
-          vaultName: vaultPreview.vaultName,
-          agentAddress: sessionAgentAddress || undefined,
-        }),
+      const sig = await requestMintJudgeDusdc({
+        ownerAddress: ownerPublicKey.toBase58(),
+        vaultName: vaultPreview.vaultName,
+        agentAddress: sessionAgentAddress || undefined,
       });
-      const json = (await res.json()) as {
-        ok?: boolean;
-        signature?: string;
-        error?: string;
-      };
-      if (!res.ok || !json.ok) {
-        throw new Error(json.error ?? "Failed to mint 100 dUSDC.");
-      }
-      setLastSignature(json.signature ?? null);
+      setLastSignature(sig);
       setLastActionLabel("Minted 100.00 dUSDC into vault");
       await refreshVaultState();
     } catch (err: unknown) {
@@ -500,37 +360,21 @@ export function VaultControlProvider({
       if (!ownerPublicKey || !vaultPreview) {
         return;
       }
-
-      setActionPending("freeze");
-      setActionError(null);
-
-      try {
-        await ensureOwnerGasIfNeeded();
-        const ix = buildSetFreezeInstruction({
-          owner: ownerPublicKey,
-          vaultPolicy: new PublicKey(vaultPreview.vaultPolicy),
-          isFrozen: nextFrozen,
-          programId: PUBLIC_APP_CONFIG.aegisProgramId,
-        });
-        const sig = await signAndConfirm(new Transaction().add(ix));
-        setLastSignature(sig);
-        setLastActionLabel(
-          nextFrozen ? "Vault frozen on Devnet" : "Vault unfrozen on Devnet",
-        );
-        await refreshVaultState();
-      } catch (err: unknown) {
-        setActionError(formatBlockchainError(err));
-      } finally {
-        setActionPending(null);
-      }
+      await runOwnerTxAction(
+        "freeze",
+        nextFrozen ? "Vault frozen on Devnet" : "Vault unfrozen on Devnet",
+        () =>
+          new Transaction().add(
+            buildSetFreezeInstruction({
+              owner: ownerPublicKey,
+              vaultPolicy: new PublicKey(vaultPreview.vaultPolicy),
+              isFrozen: nextFrozen,
+              programId: PUBLIC_APP_CONFIG.aegisProgramId,
+            }),
+          ),
+      );
     },
-    [
-      ownerPublicKey,
-      vaultPreview,
-      ensureOwnerGasIfNeeded,
-      signAndConfirm,
-      refreshVaultState,
-    ],
+    [ownerPublicKey, vaultPreview, runOwnerTxAction],
   );
 
   const updateVaultPolicy = useCallback(
@@ -538,38 +382,24 @@ export function VaultControlProvider({
       if (!ownerPublicKey || !vaultPreview) {
         return;
       }
-
-      setActionPending("policy");
-      setActionError(null);
-
-      try {
-        await ensureOwnerGasIfNeeded();
-        const ix = buildUpdatePolicyInstruction({
-          owner: ownerPublicKey,
-          vaultPolicy: new PublicKey(vaultPreview.vaultPolicy),
-          newAgentSigner: input.agentSigner,
-          newMaxPerTx: input.maxPerTxRaw,
-          newDailyCap: input.dailyCapRaw,
-          newWhitelist: input.whitelist,
-          programId: PUBLIC_APP_CONFIG.aegisProgramId,
-        });
-        const sig = await signAndConfirm(new Transaction().add(ix));
-        setLastSignature(sig);
-        setLastActionLabel("Spend policy updated on Devnet");
-        await refreshVaultState();
-      } catch (err: unknown) {
-        setActionError(formatBlockchainError(err));
-      } finally {
-        setActionPending(null);
-      }
+      await runOwnerTxAction(
+        "policy",
+        "Spend policy updated on Devnet",
+        () =>
+          new Transaction().add(
+            buildUpdatePolicyInstruction({
+              owner: ownerPublicKey,
+              vaultPolicy: new PublicKey(vaultPreview.vaultPolicy),
+              newAgentSigner: input.agentSigner,
+              newMaxPerTx: input.maxPerTxRaw,
+              newDailyCap: input.dailyCapRaw,
+              newWhitelist: input.whitelist,
+              programId: PUBLIC_APP_CONFIG.aegisProgramId,
+            }),
+          ),
+      );
     },
-    [
-      ownerPublicKey,
-      vaultPreview,
-      ensureOwnerGasIfNeeded,
-      signAndConfirm,
-      refreshVaultState,
-    ],
+    [ownerPublicKey, vaultPreview, runOwnerTxAction],
   );
 
   const withdrawToOwner = useCallback(
@@ -577,55 +407,35 @@ export function VaultControlProvider({
       if (!ownerPublicKey || !vaultPreview || !onChainPolicy) {
         return;
       }
-
-      setActionPending("withdraw");
-      setActionError(null);
-
-      try {
-        await ensureOwnerGasIfNeeded();
-        const ownerAta = deriveAssociatedTokenAddress(
-          ownerPublicKey,
-          onChainPolicy.tokenMint,
-        );
-        const createAtaIx =
-          buildCreateAssociatedTokenAccountIdempotentInstruction({
-            payer: ownerPublicKey,
-            associatedToken: ownerAta,
-            owner: ownerPublicKey,
-            mint: onChainPolicy.tokenMint,
-          });
-        const withdrawIx = buildWithdrawOwnerInstruction({
-          owner: ownerPublicKey,
-          vaultPolicy: new PublicKey(vaultPreview.vaultPolicy),
-          vaultAuthority: new PublicKey(vaultPreview.vaultAuthority),
-          vaultTokenAccount: onChainPolicy.vaultTokenAccount,
-          ownerTokenAccount: ownerAta,
-          amount: amountRaw,
-          programId: PUBLIC_APP_CONFIG.aegisProgramId,
-        });
-
-        const sig = await signAndConfirm(
-          new Transaction().add(createAtaIx, withdrawIx),
-        );
-        setLastSignature(sig);
-        setLastActionLabel(
-          `Withdrew ${formatTokenUnits(amountRaw, 6, 2)} dUSDC to owner wallet`,
-        );
-        await refreshVaultState();
-      } catch (err: unknown) {
-        setActionError(formatBlockchainError(err));
-      } finally {
-        setActionPending(null);
-      }
+      await runOwnerTxAction(
+        "withdraw",
+        `Withdrew ${formatTokenUnits(amountRaw, 6, 2)} dUSDC to owner wallet`,
+        () => {
+          const ownerAta = deriveAssociatedTokenAddress(
+            ownerPublicKey,
+            onChainPolicy.tokenMint,
+          );
+          return new Transaction().add(
+            buildCreateAssociatedTokenAccountIdempotentInstruction({
+              payer: ownerPublicKey,
+              associatedToken: ownerAta,
+              owner: ownerPublicKey,
+              mint: onChainPolicy.tokenMint,
+            }),
+            buildWithdrawOwnerInstruction({
+              owner: ownerPublicKey,
+              vaultPolicy: new PublicKey(vaultPreview.vaultPolicy),
+              vaultAuthority: new PublicKey(vaultPreview.vaultAuthority),
+              vaultTokenAccount: onChainPolicy.vaultTokenAccount,
+              ownerTokenAccount: ownerAta,
+              amount: amountRaw,
+              programId: PUBLIC_APP_CONFIG.aegisProgramId,
+            }),
+          );
+        },
+      );
     },
-    [
-      ownerPublicKey,
-      vaultPreview,
-      onChainPolicy,
-      ensureOwnerGasIfNeeded,
-      signAndConfirm,
-      refreshVaultState,
-    ],
+    [ownerPublicKey, vaultPreview, onChainPolicy, runOwnerTxAction],
   );
 
   const remainingDailyRaw = useMemo(
