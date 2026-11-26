@@ -9,9 +9,10 @@ import {
 import { Button } from "@/components/ui/Button";
 import { AddressesView } from "@/components/views/AddressesView";
 import { OverviewView } from "@/components/views/OverviewView";
-import { PolicyView } from "@/components/views/PolicyView";
-import { SecurityView } from "@/components/views/SecurityView";
 import { PaymentsView } from "@/components/views/PaymentsView";
+import { PolicyView } from "@/components/views/PolicyView";
+import { RedTeamView } from "@/components/views/RedTeamView";
+import { SecurityView } from "@/components/views/SecurityView";
 import { ConnectWalletModal } from "@/components/wallet/ConnectWalletModal";
 import { useOwnerWallet } from "@/hooks/useOwnerWallet";
 import { shortenAddress } from "@/lib/format";
@@ -19,6 +20,7 @@ import { shortenAddress } from "@/lib/format";
 const SECTION_LABELS: Record<WorkspaceSection, string> = {
   overview: "Overview",
   payments: "Payments",
+  redteam: "Red-Team",
   policy: "Policy",
   addresses: "Addresses",
   security: "Security",
@@ -83,6 +85,8 @@ export function ControlPlaneShell() {
             <OverviewView onNavigate={setActiveSection} />
           ) : activeSection === "payments" ? (
             <PaymentsView onNavigate={setActiveSection} />
+          ) : activeSection === "redteam" ? (
+            <RedTeamView onNavigate={setActiveSection} />
           ) : activeSection === "policy" ? (
             <PolicyView />
           ) : activeSection === "addresses" ? (

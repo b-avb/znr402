@@ -1,4 +1,5 @@
 import {
+  MAX_REASON_BYTES,
   MAX_URI_BYTES,
   MAX_VAULT_NAME_BYTES,
   MAX_WHITELIST_LEN,
@@ -16,6 +17,8 @@ import {
 
 export const PAYMENT_RECEIPT_MIN_BYTES = 189;
 export const PAYMENT_RECEIPT_SPACE = 317;
+export const QUARANTINE_REQUEST_MIN_BYTES = 142;
+export const QUARANTINE_REQUEST_SPACE = 270;
 
 const ACCOUNT_VAULT_POLICY_DISCRIMINATOR = new Uint8Array([
   114, 95, 33, 99, 228, 82, 116, 98,
@@ -23,6 +26,11 @@ const ACCOUNT_VAULT_POLICY_DISCRIMINATOR = new Uint8Array([
 const ACCOUNT_PAYMENT_RECEIPT_DISCRIMINATOR = new Uint8Array([
   168, 198, 209, 4, 60, 235, 126, 109,
 ]);
+const ACCOUNT_QUARANTINE_REQUEST_DISCRIMINATOR = new Uint8Array([
+  94, 232, 49, 38, 159, 63, 243, 125,
+]);
+
+export type QuarantineStatusVariant = "Pending" | "Approved" | "Rejected";
 
 export interface DecodedVaultPolicy {
   readonly owner: PublicKey;
@@ -52,6 +60,20 @@ export interface DecodedPaymentReceipt {
   readonly invoiceHashHex: string;
   readonly resourceUri: string;
   readonly paidAt: bigint;
+  readonly bump: number;
+}
+
+export interface DecodedQuarantineRequest {
+  readonly vaultPolicy: PublicKey;
+  readonly requestId: bigint;
+  readonly proposedRecipient: PublicKey;
+  readonly amount: bigint;
+  readonly invoiceHash: Uint8Array;
+  readonly invoiceHashHex: string;
+  readonly reason: string;
+  readonly status: QuarantineStatusVariant;
+  readonly createdAt: bigint;
+  readonly resolvedAt: bigint;
   readonly bump: number;
 }
 
@@ -202,6 +224,77 @@ export function decodePaymentReceiptAccount(
     invoiceHashHex: bytesToHex(invoiceHash),
     resourceUri,
     paidAt,
+    bump,
+  };
+}
+
+export function decodeQuarantineRequestAccount(
+  raw: Uint8Array,
+): DecodedQuarantineRequest {
+  if (raw.byteLength < QUARANTINE_REQUEST_MIN_BYTES) {
+    throw new Error("Account data is too short to be a QuarantineRequest.");
+  }
+  assertDiscriminator(
+    raw,
+    ACCOUNT_QUARANTINE_REQUEST_DISCRIMINATOR,
+    "QuarantineRequest",
+  );
+
+  let offset = 8;
+  const vaultPolicy = readPubkey(raw, offset);
+  offset += 32;
+  const requestId = readU64LE(raw, offset);
+  offset += 8;
+  const proposedRecipient = readPubkey(raw, offset);
+  offset += 32;
+  const amount = readU64LE(raw, offset);
+  offset += 8;
+  const invoiceHash = raw.slice(offset, offset + 32);
+  offset += 32;
+
+  const reasonLen = readU32LE(raw, offset);
+  offset += 4;
+  if (
+    reasonLen > MAX_REASON_BYTES ||
+    offset + reasonLen + 1 + 8 * 2 + 1 > raw.byteLength
+  ) {
+    throw new Error("Invalid QuarantineRequest.reason length.");
+  }
+  const reason = new TextDecoder("utf-8", { fatal: true }).decode(
+    raw.subarray(offset, offset + reasonLen),
+  );
+  offset += reasonLen;
+
+  const statusByte = raw[offset]!;
+  offset += 1;
+  let status: QuarantineStatusVariant;
+  if (statusByte === 0) {
+    status = "Pending";
+  } else if (statusByte === 1) {
+    status = "Approved";
+  } else if (statusByte === 2) {
+    status = "Rejected";
+  } else {
+    throw new Error(`Invalid QuarantineRequest.status variant (${statusByte}).`);
+  }
+
+  const createdAt = readI64LE(raw, offset);
+  offset += 8;
+  const resolvedAt = readI64LE(raw, offset);
+  offset += 8;
+  const bump = raw[offset]!;
+
+  return {
+    vaultPolicy,
+    requestId,
+    proposedRecipient,
+    amount,
+    invoiceHash,
+    invoiceHashHex: bytesToHex(invoiceHash),
+    reason,
+    status,
+    createdAt,
+    resolvedAt,
     bump,
   };
 }

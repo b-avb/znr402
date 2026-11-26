@@ -105,7 +105,7 @@ export function SettlementTraceList({ trace }: SettlementTraceListProps) {
         <div className="text-[12px] text-zinc-500">
           Verified against PaymentReceipt PDA on Solana Devnet
         </div>
-        <pre className="mt-2.5 overflow-x-auto bg-[#08080A] px-3.5 py-3 font-mono text-[12px] leading-relaxed text-zinc-300">
+        <pre className="mt-2.5 whitespace-pre-wrap break-words bg-[#08080A] px-3.5 py-3 font-mono text-[12px] leading-relaxed text-zinc-300">
           <code>{JSON.stringify(trace.payload, null, 2)}</code>
         </pre>
       </div>

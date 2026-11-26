@@ -129,6 +129,8 @@ function buildMockVault(
     setVaultFreeze: vi.fn(async () => {}),
     updateVaultPolicy: vi.fn(async () => {}),
     withdrawToOwner: vi.fn(async () => {}),
+    resolveQuarantine: vi.fn(async () => null),
+    closeQuarantine: vi.fn(async () => null),
     ...overrides,
   };
 }

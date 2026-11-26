@@ -102,7 +102,7 @@ export function McpIntegrationDisclosure({
                 ariaLabel="Copy MCP JSON configuration"
               />
             </div>
-            <pre className="mt-2 overflow-x-auto bg-[#08080A] px-3.5 py-3 font-mono text-[12px] leading-relaxed text-zinc-300">
+            <pre className="mt-2 whitespace-pre-wrap break-words bg-[#08080A] px-3.5 py-3 font-mono text-[12px] leading-relaxed text-zinc-300">
               <code>{mcpConfigJson}</code>
             </pre>
           </div>
@@ -118,7 +118,7 @@ export function McpIntegrationDisclosure({
                 ariaLabel="Copy TypeScript SDK snippet"
               />
             </div>
-            <pre className="mt-2 overflow-x-auto bg-[#08080A] px-3.5 py-3 font-mono text-[12px] leading-relaxed text-zinc-300">
+            <pre className="mt-2 whitespace-pre-wrap break-words bg-[#08080A] px-3.5 py-3 font-mono text-[12px] leading-relaxed text-zinc-300">
               <code>{sdkSnippet}</code>
             </pre>
           </div>

@@ -5,6 +5,7 @@ import {
   KeyRound,
   Layers,
   LogOut,
+  ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
   X,
@@ -18,6 +19,7 @@ import { useOwnerWallet } from "@/hooks/useOwnerWallet";
 export type WorkspaceSection =
   | "overview"
   | "payments"
+  | "redteam"
   | "policy"
   | "addresses"
   | "security";
@@ -36,6 +38,7 @@ const NAV_ITEMS: ReadonlyArray<{
 }> = [
   { id: "overview", label: "Overview", icon: Layers },
   { id: "payments", label: "Payments", icon: Zap },
+  { id: "redteam", label: "Red-Team", icon: ShieldAlert },
   { id: "policy", label: "Policy", icon: SlidersHorizontal },
   { id: "addresses", label: "Addresses", icon: KeyRound },
   { id: "security", label: "Security", icon: ShieldCheck },
