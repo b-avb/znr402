@@ -12,23 +12,10 @@ import {
   getServerSolanaRpcUrl,
   loadFaucetRuntimeAssets,
 } from "@/lib/server/faucet";
+import { getClientIp, pubkeyStringSchema } from "@/lib/server/http";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-
-const pubkeyStringSchema = z
-  .string()
-  .trim()
-  .min(32)
-  .max(44)
-  .refine((val) => {
-    try {
-      new PublicKey(val);
-      return true;
-    } catch {
-      return false;
-    }
-  }, "Invalid Solana base58 public key.");
 
 const faucetPostSchema = z.discriminatedUnion("mode", [
   z.object({
@@ -52,14 +39,6 @@ const faucetPostSchema = z.discriminatedUnion("mode", [
     agentAddress: pubkeyStringSchema.optional(),
   }),
 ]);
-
-function getClientIp(request: Request): string {
-  const forwarded = request.headers.get("x-forwarded-for");
-  if (forwarded) {
-    return forwarded.split(",")[0]?.trim() || "unknown";
-  }
-  return request.headers.get("x-real-ip")?.trim() || "local";
-}
 
 export async function GET() {
   try {

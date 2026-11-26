@@ -23,10 +23,9 @@ import {
 import bs58 from "bs58";
 import { PUBLIC_APP_CONFIG } from "@/config/env";
 import { decodeSplTokenAccount } from "@/lib/vault-codec";
+import { assertNodeServerRuntime, checkSlidingRateLimit } from "./http";
 
-if (typeof window !== "undefined" && !process?.versions?.node) {
-  throw new Error("web/src/lib/server/faucet.ts is a server-only module.");
-}
+assertNodeServerRuntime("web/src/lib/server/faucet.ts");
 
 export function getServerSolanaRpcUrl(
   envOverride: NodeJS.ProcessEnv = process.env,
@@ -146,23 +145,13 @@ export function checkFaucetRateLimit(
   windowMs = 60_000,
   nowMs = Date.now(),
 ): { readonly allowed: boolean; readonly retryAfterSec: number } {
-  const existing = rateLimitBuckets.get(bucketKey) ?? [];
-  const cutoff = nowMs - windowMs;
-  const recent = existing.filter((ts) => ts > cutoff);
-
-  if (recent.length >= maxRequests) {
-    const oldest = recent[0] ?? nowMs;
-    const retryAfterSec = Math.max(
-      1,
-      Math.ceil((oldest + windowMs - nowMs) / 1000),
-    );
-    rateLimitBuckets.set(bucketKey, recent);
-    return { allowed: false, retryAfterSec };
-  }
-
-  recent.push(nowMs);
-  rateLimitBuckets.set(bucketKey, recent);
-  return { allowed: true, retryAfterSec: 0 };
+  return checkSlidingRateLimit(
+    rateLimitBuckets,
+    bucketKey,
+    maxRequests,
+    windowMs,
+    nowMs,
+  );
 }
 
 export function resetFaucetRateLimitsForTests(): void {
