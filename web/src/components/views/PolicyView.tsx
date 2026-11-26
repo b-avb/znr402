@@ -1,23 +1,16 @@
 "use client";
 
-import { MAX_WHITELIST_LEN } from "@aegis402/mcp/types";
-import { PublicKey } from "@solana/web3.js";
-import { ArrowUpRight } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/Button";
-import { PUBLIC_APP_CONFIG } from "@/config/env";
+import { TxFeedbackBanner } from "@/components/ui/TxFeedbackBanner";
 import { useOwnerWallet } from "@/hooks/useOwnerWallet";
 import {
   DEFAULT_DAILY_CAP_RAW,
   DEFAULT_MAX_PER_TX_RAW,
   useVaultControl,
 } from "@/hooks/useVaultControl";
-import {
-  explorerTxUrl,
-  formatTokenUnits,
-  parseTokenUnits,
-  shortenAddress,
-} from "@/lib/format";
+import { formatTokenUnits } from "@/lib/format";
+import { validatePolicyFormInput } from "@/lib/policy-form";
 
 export function PolicyView() {
   const { connected, canSignAnchorTransactions, openConnectModal } =
@@ -87,83 +80,22 @@ export function PolicyView() {
 
   const handleSubmit = async () => {
     setValidationError(null);
+    const parsed = validatePolicyFormInput({
+      maxPerTxText,
+      dailyCapText,
+      agentSignerText,
+      allowlistText,
+    });
 
-    const maxPerTxRaw = parseTokenUnits(maxPerTxText, 6);
-    if (maxPerTxRaw === null || maxPerTxRaw <= 0n) {
-      setValidationError(
-        "Per-transaction limit must be a valid dUSDC amount greater than zero.",
-      );
+    if (!parsed.ok) {
+      setValidationError(parsed.error);
       return;
-    }
-
-    const dailyCapRaw = parseTokenUnits(dailyCapText, 6);
-    if (dailyCapRaw === null || dailyCapRaw < maxPerTxRaw) {
-      setValidationError(
-        "24-hour spending cap must be greater than or equal to the per-transaction limit.",
-      );
-      return;
-    }
-
-    let agentSigner: PublicKey;
-    try {
-      agentSigner = new PublicKey(agentSignerText.trim());
-      if (agentSigner.equals(PublicKey.default)) {
-        setValidationError("Agent signer cannot be the default system address.");
-        return;
-      }
-    } catch {
-      setValidationError("Enter a valid base58 Solana public key for the agent signer.");
-      return;
-    }
-
-    const rawEntries = allowlistText
-      .split(/[\n,]+/)
-      .map((item) => item.trim())
-      .filter((item) => item.length > 0);
-
-    if (rawEntries.length > MAX_WHITELIST_LEN) {
-      setValidationError(
-        `Allowlist supports up to ${MAX_WHITELIST_LEN} inline merchant addresses.`,
-      );
-      return;
-    }
-
-    const whitelist: PublicKey[] = [];
-    const seen = new Set<string>();
-    for (const rawEntry of rawEntries) {
-      try {
-        const pk = new PublicKey(rawEntry);
-        if (pk.equals(PublicKey.default)) {
-          setValidationError("Allowlist cannot include the default system address.");
-          return;
-        }
-        const canonical = pk.toBase58();
-        if (seen.has(canonical)) {
-          setValidationError(`Duplicate allowlist address: ${shortenAddress(canonical, 4)}`);
-          return;
-        }
-        seen.add(canonical);
-        whitelist.push(pk);
-      } catch {
-        setValidationError(`Invalid merchant public key: ${rawEntry}`);
-        return;
-      }
     }
 
     if (isVaultInitialized) {
-      await updateVaultPolicy({
-        maxPerTxRaw,
-        dailyCapRaw,
-        agentSigner,
-        whitelist,
-      });
+      await updateVaultPolicy(parsed.draft);
     } else {
-      await initializeVault({
-        maxPerTxRaw,
-        dailyCapRaw,
-        agentSigner,
-        whitelist,
-      });
+      await initializeVault(parsed.draft);
     }
   };
 
@@ -205,30 +137,12 @@ export function PolicyView() {
         )}
       </div>
 
-      {validationError || actionError ? (
-        <div
-          role="alert"
-          className="mt-6 border-t border-white/[0.06] pt-3 text-[12px] text-rose-400"
-        >
-          {validationError ?? actionError}
-        </div>
-      ) : lastSignature && lastActionLabel ? (
-        <div
-          role="status"
-          className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-3 text-[12px] text-zinc-400"
-        >
-          <span>{lastActionLabel}</span>
-          <a
-            href={explorerTxUrl(lastSignature, PUBLIC_APP_CONFIG.solanaCluster)}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 font-mono text-zinc-300 hover:text-white"
-          >
-            <span>{shortenAddress(lastSignature, 6)}</span>
-            <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
-          </a>
-        </div>
-      ) : null}
+      <TxFeedbackBanner
+        className="mt-6"
+        error={validationError ?? actionError}
+        statusMessage={lastSignature ? lastActionLabel : null}
+        signature={lastSignature}
+      />
 
       <div className="mt-8 divide-y divide-white/[0.06] border-y border-white/[0.06]">
         <div className="flex flex-col gap-2 py-4 sm:flex-row sm:items-center sm:justify-between">

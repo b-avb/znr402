@@ -1,25 +1,20 @@
 "use client";
 
-import { ArrowRight, ArrowUpRight, RefreshCw } from "lucide-react";
+import { ArrowRight, RefreshCw } from "lucide-react";
 import { useState } from "react";
 import type { WorkspaceSection } from "@/components/layout/AppSidebar";
 import { AddressRow } from "@/components/ui/AddressRow";
 import { Button } from "@/components/ui/Button";
-import { FirewallGraphic } from "@/components/views/FirewallGraphic";
-import { PUBLIC_APP_CONFIG } from "@/config/env";
+import { TxFeedbackBanner } from "@/components/ui/TxFeedbackBanner";
+import { OwnerWithdrawRow } from "@/components/vault/OwnerWithdrawRow";
+import { VaultOnboardingHero } from "@/components/vault/VaultOnboardingHero";
 import { useOwnerWallet } from "@/hooks/useOwnerWallet";
 import {
   DEFAULT_DAILY_CAP_RAW,
   DEFAULT_MAX_PER_TX_RAW,
   useVaultControl,
 } from "@/hooks/useVaultControl";
-import {
-  explorerTxUrl,
-  formatTokenUnits,
-  parseTokenUnits,
-  shortenAddress,
-  utf8ByteLength,
-} from "@/lib/format";
+import { formatTokenUnits, utf8ByteLength } from "@/lib/format";
 
 interface OverviewViewProps {
   readonly onNavigate: (section: WorkspaceSection) => void;
@@ -65,44 +60,15 @@ export function OverviewView({ onNavigate }: OverviewViewProps) {
     withdrawToOwner,
   } = useVaultControl();
 
-  const [withdrawInput, setWithdrawInput] = useState<string>("10.00");
   const [withdrawError, setWithdrawError] = useState<string | null>(null);
 
   if (!connected || !address) {
     return (
-      <div className="mx-auto flex min-h-[calc(100dvh-9rem)] max-w-[460px] flex-col items-center justify-center text-center">
-        <FirewallGraphic />
-
-        <h1 className="mt-7 text-[22px] font-semibold tracking-[-0.025em] text-zinc-100 sm:text-[24px]">
-          On-chain firewall for AI agent wallets
-        </h1>
-
-        <p className="mt-2 max-w-[360px] text-[13px] leading-relaxed text-zinc-400">
-          Keyless Solana PDA custody with validator-enforced spend limits.
-        </p>
-
-        {storageDegraded ? (
-          <p role="status" className="mt-4 text-[12px] text-amber-300">
-            In-memory session mode active for this browser tab.
-          </p>
-        ) : null}
-
-        <div className="mt-7 flex flex-col items-center gap-3">
-          <Button
-            variant="primary"
-            size="md"
-            loading={connecting}
-            rightIcon={<ArrowRight className="h-3.5 w-3.5" />}
-            onClick={openConnectModal}
-          >
-            {connecting ? "Connecting…" : "Connect Owner Wallet"}
-          </Button>
-
-          <span className="text-[12px] text-zinc-500">
-            Pollar · Phantom · Solflare · Sandbox
-          </span>
-        </div>
-      </div>
+      <VaultOnboardingHero
+        connecting={connecting}
+        storageDegraded={storageDegraded}
+        onConnect={openConnectModal}
+      />
     );
   }
 
@@ -116,23 +82,8 @@ export function OverviewView({ onNavigate }: OverviewViewProps) {
           ? "Balance unavailable"
           : "0.0000 SOL";
 
-  const handleWithdrawSubmit = async () => {
-    setWithdrawError(null);
-    const parsed = parseTokenUnits(withdrawInput, 6);
-    if (parsed === null || parsed <= 0n) {
-      setWithdrawError("Enter a valid dUSDC amount greater than zero.");
-      return;
-    }
-    if (vaultDusdcRaw !== null && parsed > vaultDusdcRaw) {
-      setWithdrawError("Amount exceeds current vault dUSDC balance.");
-      return;
-    }
-    await withdrawToOwner(parsed);
-  };
-
   return (
     <div className="mx-auto w-full max-w-3xl">
-      {/* Single Calm Focal Header */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 text-[12px] text-zinc-500">
@@ -165,11 +116,10 @@ export function OverviewView({ onNavigate }: OverviewViewProps) {
           </h1>
         </div>
 
-        {/* Focused Primary Actions */}
         <div className="flex flex-wrap items-center gap-2">
           {!canSignAnchorTransactions ? (
             <>
-              {(isPollarConfigured || isPollarAuthenticated) ? (
+              {isPollarConfigured || isPollarAuthenticated ? (
                 <Button variant="secondary" size="sm" onClick={openPollarRamp}>
                   Fund Wallet
                 </Button>
@@ -237,33 +187,12 @@ export function OverviewView({ onNavigate }: OverviewViewProps) {
         </div>
       </div>
 
-      {/* Single-Line Action / Error Feedback */}
-      {actionError || withdrawError ? (
-        <div
-          role="alert"
-          className="mt-5 border-t border-white/[0.06] pt-3 text-[12px] text-rose-400"
-        >
-          {actionError ?? withdrawError}
-        </div>
-      ) : lastSignature && lastActionLabel ? (
-        <div
-          role="status"
-          className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-3 text-[12px] text-zinc-400"
-        >
-          <span>{lastActionLabel}</span>
-          <a
-            href={explorerTxUrl(lastSignature, PUBLIC_APP_CONFIG.solanaCluster)}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 font-mono text-zinc-300 hover:text-white"
-          >
-            <span>{shortenAddress(lastSignature, 6)}</span>
-            <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
-          </a>
-        </div>
-      ) : null}
+      <TxFeedbackBanner
+        error={actionError ?? withdrawError}
+        statusMessage={lastSignature ? lastActionLabel : null}
+        signature={lastSignature}
+      />
 
-      {/* Borderless 3-Column Telemetry Strip */}
       <div className="mt-7 grid grid-cols-1 gap-6 border-y border-white/[0.06] py-6 sm:grid-cols-3">
         <div>
           <div className="text-[12px] text-zinc-500">Per-Transaction Cap</div>
@@ -315,7 +244,6 @@ export function OverviewView({ onNavigate }: OverviewViewProps) {
         </div>
       </div>
 
-      {/* Flat Linear Property Rows (Zero Nested Cards) */}
       <div className="divide-y divide-white/[0.06]">
         <div className="flex flex-col gap-2 py-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
@@ -349,62 +277,14 @@ export function OverviewView({ onNavigate }: OverviewViewProps) {
           </div>
         ) : null}
 
-        {/* Non-Custodial Owner Withdrawal Row (when initialized) */}
         {isVaultInitialized && canSignAnchorTransactions ? (
-          <div className="flex flex-col gap-2 py-4 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <label
-                htmlFor="withdraw-amount-input"
-                className="text-[13px] font-medium text-zinc-200"
-              >
-                Withdraw to Owner
-              </label>
-              <div className="text-[12px] text-zinc-500">
-                Owner wallet balance: {ownerDusdcFormatted} dUSDC
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <input
-                id="withdraw-amount-input"
-                type="text"
-                inputMode="decimal"
-                value={withdrawInput}
-                onChange={(event) => {
-                  setWithdrawInput(event.target.value);
-                  setWithdrawError(null);
-                }}
-                placeholder="10.00"
-                className="h-8 w-28 rounded-md border border-white/[0.08] bg-white/[0.03] px-2.5 text-right font-mono text-[13px] text-zinc-100 focus:border-white/30 focus:outline-none"
-              />
-              {vaultDusdcRaw && vaultDusdcRaw > 0n ? (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setWithdrawInput(formatTokenUnits(vaultDusdcRaw, 6, 2))
-                  }
-                  className="text-[11px] font-mono text-zinc-500 hover:text-zinc-200"
-                >
-                  Max
-                </button>
-              ) : null}
-              <Button
-                variant="secondary"
-                size="sm"
-                loading={actionPending === "withdraw"}
-                disabled={
-                  actionPending !== null ||
-                  !vaultDusdcRaw ||
-                  vaultDusdcRaw <= 0n
-                }
-                onClick={() => {
-                  void handleWithdrawSubmit();
-                }}
-              >
-                Withdraw
-              </Button>
-            </div>
-          </div>
+          <OwnerWithdrawRow
+            ownerDusdcFormatted={ownerDusdcFormatted}
+            vaultDusdcRaw={vaultDusdcRaw}
+            actionPending={actionPending}
+            onWithdraw={withdrawToOwner}
+            onValidationError={setWithdrawError}
+          />
         ) : null}
 
         {vaultPreview ? (
@@ -416,7 +296,7 @@ export function OverviewView({ onNavigate }: OverviewViewProps) {
           />
         ) : null}
 
-        {(onChainPolicy?.agentSigner.toBase58() || sessionAgentAddress) ? (
+        {onChainPolicy?.agentSigner.toBase58() || sessionAgentAddress ? (
           <AddressRow
             label="Authorized Agent Signer"
             meta="Bounded x402 session key"

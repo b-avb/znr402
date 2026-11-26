@@ -1,7 +1,7 @@
 "use client";
 
-import { ArrowUpRight, Check, Copy } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { ArrowUpRight } from "lucide-react";
+import { CopyButton } from "@/components/ui/CopyButton";
 import { PUBLIC_APP_CONFIG } from "@/config/env";
 import { explorerAddressUrl, shortenAddress } from "@/lib/format";
 
@@ -18,32 +18,6 @@ export function AddressRow({
   address,
   showFullOnDesktop = false,
 }: AddressRowProps) {
-  const [copied, setCopied] = useState(false);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (timerRef.current !== null) {
-        clearTimeout(timerRef.current);
-      }
-    };
-  }, []);
-
-  const handleCopy = useCallback(async () => {
-    try {
-      await navigator.clipboard.writeText(address);
-      setCopied(true);
-      if (timerRef.current !== null) {
-        clearTimeout(timerRef.current);
-      }
-      timerRef.current = setTimeout(() => {
-        setCopied(false);
-      }, 1500);
-    } catch {
-      // Clipboard API unavailable in restricted contexts.
-    }
-  }, [address]);
-
   return (
     <div className="flex flex-col gap-1.5 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
       <div className="min-w-0">
@@ -68,21 +42,7 @@ export function AddressRow({
           )}
         </code>
 
-        <button
-          type="button"
-          onClick={() => {
-            void handleCopy();
-          }}
-          aria-label={copied ? "Copied" : `Copy ${label} address`}
-          title={copied ? "Copied" : `Copy ${label} address`}
-          className="inline-flex h-7 w-7 items-center justify-center rounded-md text-zinc-500 transition-colors hover:bg-white/[0.06] hover:text-zinc-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/40"
-        >
-          {copied ? (
-            <Check className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
-          ) : (
-            <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-          )}
-        </button>
+        <CopyButton value={address} ariaLabel={`Copy ${label} address`} />
 
         <a
           href={explorerAddressUrl(address, PUBLIC_APP_CONFIG.solanaCluster)}
