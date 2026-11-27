@@ -1,6 +1,8 @@
 export function AegisLogo({ className = "h-4 w-4" }: { readonly className?: string }) {
   return (
     <svg
+      width="18"
+      height="18"
       viewBox="0 0 20 20"
       fill="none"
       aria-hidden="true"

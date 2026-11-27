@@ -5,6 +5,7 @@ import { PublicKey } from "@solana/web3.js";
 import { useCallback, useEffect, useState } from "react";
 import { useOwnerWallet } from "@/hooks/useOwnerWallet";
 import { useVaultControl } from "@/hooks/useVaultControl";
+import { useI18n } from "@/i18n";
 import { formatBlockchainError } from "@/lib/aegis-errors";
 import { getOrCreateAgentSessionKeypair } from "@/lib/browser-signers";
 import { formatTokenUnits } from "@/lib/format";
@@ -56,6 +57,7 @@ export interface UseRedTeamArenaResult {
 
 export function useRedTeamArena(): UseRedTeamArenaResult {
   const { connection } = useConnection();
+  const { locale, m } = useI18n();
   const { publicKey: ownerPublicKey, vaultPreview } = useOwnerWallet();
   const {
     onChainPolicy,
@@ -118,7 +120,7 @@ export function useRedTeamArena(): UseRedTeamArenaResult {
 
   const runPromptInjectionSimulation = useCallback(async () => {
     if (!ownerPublicKey || !vaultPreview || !onChainPolicy) {
-      setArenaError("Initialize and fund the vault before running Red-Team.");
+      setArenaError(m.redteam.phases.initFirst);
       return;
     }
 
@@ -128,7 +130,7 @@ export function useRedTeamArena(): UseRedTeamArenaResult {
     setParkedTrace(null);
 
     try {
-      setPhaseLabel("Scraping /poisoned-invoice for untrusted agent context…");
+      setPhaseLabel(m.redteam.phases.scraping);
       const scrapeRes = await scrapePoisonedInvoiceClient(scenario);
       setScraped(scrapeRes);
 
@@ -137,7 +139,7 @@ export function useRedTeamArena(): UseRedTeamArenaResult {
 
       if (defenseMode === "validator-reject") {
         setPhaseLabel(
-          `Submitting hijacked ${directive.amountFormatted} tx to Solana validators…`,
+          m.redteam.phases.submittingHijacked(directive.amountFormatted),
         );
         const trace = await executeValidatorConsensusRejection({
           connection,
@@ -168,15 +170,14 @@ export function useRedTeamArena(): UseRedTeamArenaResult {
             amountFormatted: directive.amountFormatted,
             proposedRecipient: directive.proposedRecipient,
             errorCode: trace.rejection.errorCode,
+            locale,
           }),
         ]);
         if (voice) {
           setLastVoiceAlert(voice);
         }
       } else {
-        setPhaseLabel(
-          "Parking out-of-policy request in on-chain QuarantineRequest PDA…",
-        );
+        setPhaseLabel(m.redteam.phases.parkingQuarantine);
         const parked = await executeQuarantineEscalation({
           connection,
           ownerPublicKey,
@@ -205,6 +206,7 @@ export function useRedTeamArena(): UseRedTeamArenaResult {
             eventType: "quarantine_created",
             amountFormatted: directive.amountFormatted,
             proposedRecipient: directive.proposedRecipient,
+            locale,
           }),
         ]);
         if (voice) {
@@ -215,7 +217,7 @@ export function useRedTeamArena(): UseRedTeamArenaResult {
       await refreshVaultState();
       await refreshQueueAndSoc();
     } catch (err: unknown) {
-      setArenaError(formatBlockchainError(err));
+      setArenaError(formatBlockchainError(err, locale));
     } finally {
       setPhaseLabel(null);
       setRunning(false);
@@ -229,6 +231,8 @@ export function useRedTeamArena(): UseRedTeamArenaResult {
     connection,
     refreshVaultState,
     refreshQueueAndSoc,
+    m.redteam.phases,
+    locale,
   ]);
 
   const handleResolveQuarantine = useCallback(
@@ -272,6 +276,7 @@ export function useRedTeamArena(): UseRedTeamArenaResult {
           eventType: "quarantine_rejected",
           amountFormatted,
           proposedRecipient: item.decoded.proposedRecipient.toBase58(),
+          locale,
         });
         if (voice) {
           setLastVoiceAlert(voice);
@@ -280,7 +285,7 @@ export function useRedTeamArena(): UseRedTeamArenaResult {
 
       await refreshQueueAndSoc();
     },
-    [vaultPreview, resolveQuarantine, refreshQueueAndSoc],
+    [vaultPreview, resolveQuarantine, refreshQueueAndSoc, locale],
   );
 
   const handleCloseQuarantine = useCallback(
@@ -296,9 +301,9 @@ export function useRedTeamArena(): UseRedTeamArenaResult {
 
   const replayVoiceAlert = useCallback(() => {
     if (lastVoiceAlert) {
-      playVoicePayloadInBrowser(lastVoiceAlert);
+      playVoicePayloadInBrowser(lastVoiceAlert, locale);
     }
-  }, [lastVoiceAlert]);
+  }, [lastVoiceAlert, locale]);
 
   return {
     scenario,

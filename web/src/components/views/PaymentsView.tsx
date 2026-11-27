@@ -9,6 +9,7 @@ import { TxFeedbackBanner } from "@/components/ui/TxFeedbackBanner";
 import { useOwnerWallet } from "@/hooks/useOwnerWallet";
 import { useVaultControl } from "@/hooks/useVaultControl";
 import { useX402Payment } from "@/hooks/useX402Payment";
+import { useI18n } from "@/i18n";
 import { shortenAddress } from "@/lib/format";
 
 interface PaymentsViewProps {
@@ -16,6 +17,7 @@ interface PaymentsViewProps {
 }
 
 export function PaymentsView({ onNavigate }: PaymentsViewProps) {
+  const { locale, m } = useI18n();
   const {
     connected,
     canSignAnchorTransactions,
@@ -51,19 +53,19 @@ export function PaymentsView({ onNavigate }: PaymentsViewProps) {
       <div className="mx-auto w-full max-w-3xl">
         <div>
           <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-zinc-100">
-            x402 Payments
+            {m.payments.title}
           </h1>
           <p className="mt-1 text-[13px] text-zinc-400">
-            Autonomous HTTP 402 invoice settlement via your off-curve Solana PDA.
+            {m.payments.disconnectedSubtitle}
           </p>
         </div>
 
         <div className="mt-8 flex flex-wrap items-center justify-between gap-4 border-y border-white/[0.06] py-5">
           <span className="text-[13px] text-zinc-400">
-            Connect an owner wallet to inspect vault readiness and settle an x402 invoice.
+            {m.payments.disconnectedPrompt}
           </span>
           <Button variant="primary" size="sm" onClick={openConnectModal}>
-            Connect Wallet
+            {m.common.connectWallet}
           </Button>
         </div>
 
@@ -80,6 +82,7 @@ export function PaymentsView({ onNavigate }: PaymentsViewProps) {
     vaultDusdcFormatted,
     remainingDailyRaw,
     sessionAgentAddress,
+    locale,
   });
 
   const renderPrimaryAction = (): JSX.Element => {
@@ -96,12 +99,12 @@ export function PaymentsView({ onNavigate }: PaymentsViewProps) {
             }}
           >
             {actionPending === "initialize"
-              ? "Initializing…"
-              : "Initialize Vault"}
+              ? m.common.initializing
+              : m.common.initializeVault}
           </Button>
         ) : (
           <Button variant="primary" size="sm" onClick={openConnectModal}>
-            Connect Signer
+            {m.common.connectSigner}
           </Button>
         );
 
@@ -116,7 +119,9 @@ export function PaymentsView({ onNavigate }: PaymentsViewProps) {
               void setVaultFreeze(false);
             }}
           >
-            {actionPending === "freeze" ? "Updating…" : "Unfreeze Vault"}
+            {actionPending === "freeze"
+              ? m.common.updating
+              : m.common.unfreezeVault}
           </Button>
         ) : (
           <Button
@@ -124,7 +129,7 @@ export function PaymentsView({ onNavigate }: PaymentsViewProps) {
             size="sm"
             onClick={() => onNavigate("overview")}
           >
-            Unfreeze in Overview
+            {m.common.unfreezeInOverview}
           </Button>
         );
 
@@ -139,7 +144,9 @@ export function PaymentsView({ onNavigate }: PaymentsViewProps) {
               void mintJudgeDusdc();
             }}
           >
-            {actionPending === "faucet" ? "Minting…" : "Mint 100 dUSDC"}
+            {actionPending === "faucet"
+              ? m.common.minting
+              : m.common.mint100Dusdc}
           </Button>
         );
 
@@ -150,7 +157,7 @@ export function PaymentsView({ onNavigate }: PaymentsViewProps) {
             size="sm"
             onClick={() => onNavigate("policy")}
           >
-            Configure Policy
+            {m.payments.configurePolicy}
           </Button>
         );
 
@@ -166,10 +173,10 @@ export function PaymentsView({ onNavigate }: PaymentsViewProps) {
             }}
           >
             {settling
-              ? "Settling…"
+              ? m.payments.settling
               : trace
-                ? "Pay New 402 Invoice"
-                : "Pay 2.00 dUSDC"}
+                ? m.payments.payNewInvoice
+                : m.payments.pay2Dusdc}
           </Button>
         );
     }
@@ -195,7 +202,7 @@ export function PaymentsView({ onNavigate }: PaymentsViewProps) {
           </h1>
 
           <p className="mt-1 text-[12px] text-zinc-500">
-            Protected institutional alpha feed · Autonomous agent_signer settlement
+            {m.payments.feedSubtitle}
           </p>
         </div>
 
@@ -209,7 +216,7 @@ export function PaymentsView({ onNavigate }: PaymentsViewProps) {
         pendingMessage={settling ? phaseLabel : null}
         statusMessage={
           trace
-            ? `Settled ${trace.amountFormatted} on Devnet (${trace.latencyMs} ms)`
+            ? m.payments.settledStatus(trace.amountFormatted, trace.latencyMs)
             : null
         }
         signature={trace?.signature ?? null}
@@ -217,14 +224,18 @@ export function PaymentsView({ onNavigate }: PaymentsViewProps) {
 
       <div className="mt-7 grid grid-cols-1 gap-6 border-y border-white/[0.06] py-6 sm:grid-cols-3">
         <div>
-          <div className="text-[12px] text-zinc-500">Vault Balance</div>
+          <div className="text-[12px] text-zinc-500">
+            {m.payments.vaultBalance}
+          </div>
           <div className="mt-1 font-mono text-[19px] font-medium tracking-tight text-zinc-100">
             {vaultDusdcFormatted} dUSDC
           </div>
         </div>
 
         <div>
-          <div className="text-[12px] text-zinc-500">24h Remaining Budget</div>
+          <div className="text-[12px] text-zinc-500">
+            {m.payments.remaining24hBudget}
+          </div>
           <div className="mt-1 font-mono text-[19px] font-medium tracking-tight text-zinc-100">
             {isVaultInitialized
               ? `${remainingDailyFormatted} dUSDC`
@@ -233,11 +244,13 @@ export function PaymentsView({ onNavigate }: PaymentsViewProps) {
         </div>
 
         <div>
-          <div className="text-[12px] text-zinc-500">Agent Session Signer</div>
+          <div className="text-[12px] text-zinc-500">
+            {m.payments.agentSessionSigner}
+          </div>
           <div className="mt-1 font-mono text-[19px] font-medium tracking-tight text-zinc-100">
             {sessionAgentAddress
               ? shortenAddress(sessionAgentAddress, 4)
-              : "Syncing…"}
+              : m.common.syncing}
           </div>
         </div>
       </div>

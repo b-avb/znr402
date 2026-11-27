@@ -1,6 +1,7 @@
 import { MAX_WHITELIST_LEN } from "@aegis402/mcp/types";
 import { PublicKey } from "@solana/web3.js";
 import type { PolicyDraftInput } from "@/hooks/useVaultControl";
+import { DEFAULT_LOCALE, getMessages, type Locale } from "@/i18n";
 import { parseTokenUnits, shortenAddress } from "@/lib/format";
 
 export interface PolicyFormStrings {
@@ -16,13 +17,15 @@ export type PolicyValidationResult =
 
 export function validatePolicyFormInput(
   input: PolicyFormStrings,
+  locale: Locale = DEFAULT_LOCALE,
 ): PolicyValidationResult {
+  const v = getMessages(locale).policy.validation;
+
   const maxPerTxRaw = parseTokenUnits(input.maxPerTxText, 6);
   if (maxPerTxRaw === null || maxPerTxRaw <= 0n) {
     return {
       ok: false,
-      error:
-        "Per-transaction limit must be a valid dUSDC amount greater than zero.",
+      error: v.invalidMaxPerTx,
     };
   }
 
@@ -30,8 +33,7 @@ export function validatePolicyFormInput(
   if (dailyCapRaw === null || dailyCapRaw < maxPerTxRaw) {
     return {
       ok: false,
-      error:
-        "24-hour spending cap must be greater than or equal to the per-transaction limit.",
+      error: v.invalidDailyCap,
     };
   }
 
@@ -41,13 +43,13 @@ export function validatePolicyFormInput(
     if (agentSigner.equals(PublicKey.default)) {
       return {
         ok: false,
-        error: "Agent signer cannot be the default system address.",
+        error: v.agentDefaultAddress,
       };
     }
   } catch {
     return {
       ok: false,
-      error: "Enter a valid base58 Solana public key for the agent signer.",
+      error: v.agentInvalidPubkey,
     };
   }
 
@@ -59,7 +61,7 @@ export function validatePolicyFormInput(
   if (rawEntries.length > MAX_WHITELIST_LEN) {
     return {
       ok: false,
-      error: `Allowlist supports up to ${MAX_WHITELIST_LEN} inline merchant addresses.`,
+      error: v.allowlistMaxLen(MAX_WHITELIST_LEN),
     };
   }
 
@@ -71,14 +73,14 @@ export function validatePolicyFormInput(
       if (pk.equals(PublicKey.default)) {
         return {
           ok: false,
-          error: "Allowlist cannot include the default system address.",
+          error: v.allowlistDefaultAddress,
         };
       }
       const canonical = pk.toBase58();
       if (seen.has(canonical)) {
         return {
           ok: false,
-          error: `Duplicate allowlist address: ${shortenAddress(canonical, 4)}`,
+          error: v.allowlistDuplicate(shortenAddress(canonical, 4)),
         };
       }
       seen.add(canonical);
@@ -86,7 +88,7 @@ export function validatePolicyFormInput(
     } catch {
       return {
         ok: false,
-        error: `Invalid merchant public key: ${rawEntry}`,
+        error: v.allowlistInvalidPubkey(rawEntry),
       };
     }
   }

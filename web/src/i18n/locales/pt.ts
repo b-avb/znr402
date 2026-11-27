@@ -1,0 +1,439 @@
+import type { Messages } from "./en";
+
+export const ptMessages: Messages = {
+  meta: {
+    title: "Aegis402 — Firewall On-Chain para Agentes de IA Autônomos",
+    description:
+      "Cofres PDA sem chave privada na Solana e limites de pagamento HTTP 402 que bloqueiam drenagens por injeção de prompt no consenso.",
+  },
+  sections: {
+    overview: "Visão Geral",
+    payments: "Pagamentos",
+    redteam: "Red-Team",
+    policy: "Políticas",
+    addresses: "Endereços",
+    security: "Segurança",
+  },
+  shell: {
+    openNavigation: "Abrir navegação",
+    closeNavigation: "Fechar navegação",
+    primaryNavigation: "Principal",
+    connect: "Conectar",
+    devnet: "Devnet",
+    solanaDevnet: "Solana Devnet",
+    disconnectOwnerAria: "Desconectar carteira proprietária",
+    disconnectWalletTitle: "Desconectar carteira",
+    ownerNotConnected: "Proprietário desconectado",
+    languageGroupAria: "Idioma da interface",
+  },
+  common: {
+    copy: "Copiar",
+    copied: "Copiado",
+    copyAddressAria: (label) => `Copiar endereço de ${label}`,
+    viewAddressExplorerAria: (label) => `Ver ${label} no Solana Explorer`,
+    viewOnExplorerTitle: "Ver no Solana Explorer",
+    syncing: "Sincronizando…",
+    initializing: "Inicializando…",
+    initializeVault: "Inicializar Cofre",
+    connectSigner: "Conectar Signatário",
+    connectWallet: "Conectar Carteira",
+    switchWallet: "Trocar Carteira",
+    minting: "Cunhando…",
+    mint100Dusdc: "Cunhar 100 dUSDC",
+    updating: "Atualizando…",
+    unfreezeVault: "Descongelar Cofre",
+    unfreeze: "Descongelar",
+    freezeVault: "Congelar Cofre",
+    unfreezeInOverview: "Descongelar na Visão Geral",
+  },
+  graphic: {
+    aiAgent: "Agente IA",
+    x402Client: "cliente x402",
+    rustPdaCheck: "Filtro PDA Rust",
+    usdcVault: "Cofre USDC",
+    offCurve: "Off-curve",
+    rejectedCaption: "Injeção de prompt ✕ 0 tokens movidos",
+  },
+  onboarding: {
+    heading: "Firewall on-chain para carteiras de agentes IA",
+    subtitle:
+      "Custódia PDA sem chave privada na Solana com limites impostos pelos validadores.",
+    storageDegraded: "Modo de sessão em memória ativo para esta aba.",
+    connecting: "Conectando…",
+    connectOwnerWallet: "Conectar Carteira Proprietária",
+    providersCaption: "Pollar · Phantom · Solflare · Sandbox",
+  },
+  walletModal: {
+    title: "Conectar Carteira Proprietária",
+    closeAria: "Fechar diálogo de conexão de carteira",
+    storageDegraded:
+      "Sessão restrita ao armazenamento em memória nesta aba.",
+    cancelledOrRejected:
+      "A conexão com a carteira foi cancelada ou recusada.",
+    extensionNotInstalled: (name) =>
+      `A extensão de navegador ${name} não está instalada.`,
+    installExtension: "Instalar extensão do navegador",
+    continueWithPollar: "Continuar com Pollar",
+    pollarReadySubtitle: "E-mail, social ou passkey",
+    pollarPreparingSubtitle: "Preparando sessão…",
+    stateInstalled: "Instalada",
+    stateWebApp: "Web / App",
+    stateInstall: "Instalar",
+    sandboxTitle: "Signatário Sandbox Devnet",
+    sandboxSubtitle: "Par de chaves instantâneo · Sem extensão",
+    footerNote:
+      "Não custodial · As chaves do proprietário nunca entram na memória do agente",
+  },
+  walletSession: {
+    disconnected: "Desconectado",
+    solanaWalletFallback: "Carteira Solana",
+    browserSigner: (name) => `${name} · Signatário Web`,
+    pollarExternal: "Pollar SIWS · Signatário Externo",
+    pollarEmbedded: "Pollar · E-mail / Passkey",
+    sandboxOwner: "Sandbox · Proprietário Efêmero",
+    rpcUnreachable: "Não foi possível conectar ao RPC da Solana Devnet.",
+    signingErrEmbedded:
+      "Sua sessão Pollar por e-mail/passkey está ativa para inspeção e depósito. Troque para Phantom, Solflare ou Signatário Sandbox Devnet para assinar políticas on-chain.",
+    signingErrNone:
+      "Nenhuma carteira proprietária conectada. Conecte-se primeiro via Pollar, uma carteira Solana ou o Signatário Sandbox Devnet.",
+    vaultIdEmpty:
+      "Informe um identificador de cofre (1–32 bytes UTF-8) para derivar seus endereços PDA.",
+    vaultIdTooLong: (max, current) =>
+      `O identificador do cofre deve ter no máximo ${max} bytes UTF-8 (atualmente ${current} bytes).`,
+    vaultDeriveFailed: "Falha ao derivar os endereços PDA determinísticos.",
+  },
+  overview: {
+    checkingVault: "Verificando cofre na Devnet…",
+    notDeployed: "Não implantado na Devnet",
+    statusFrozen: "Congelado · Transferências do agente bloqueadas",
+    statusActive: "Ativo · Custódia PDA off-curve",
+    defaultVaultTitle: "Cofre do Agente",
+    balanceUnavailable: "Saldo indisponível",
+    fundWallet: "Depositar na Carteira",
+    perTxCap: "Limite por Transação",
+    remaining24hBudget: "Orçamento Restante 24h",
+    default24hCap: "Teto Diário Padrão (24h)",
+    ownerFeeBalance: "Saldo de Taxas do Proprietário",
+    refreshBalancesAria: "Atualizar saldos da Devnet",
+    vaultIdentifier: "Identificador do Cofre",
+    vaultBytesMeta: (byteCount) => `${byteCount} / 32 bytes · isOnCurve: false`,
+    vaultCustodyAuthority: "Autoridade de Custódia do Cofre",
+    vaultCustodyMeta: "Autoridade SPL sem chave · PDA off-curve",
+    authorizedAgentSigner: "Signatário do Agente Autorizado",
+    authorizedAgentMeta: "Chave de sessão x402 limitada",
+    configureSpendPolicy: "Configurar política de gastos",
+    viewAllPdaAddresses: "Ver todos os endereços PDA derivados",
+  },
+  withdraw: {
+    label: "Sacar para o Proprietário",
+    ownerBalanceMeta: (amount) =>
+      `Saldo na carteira proprietária: ${amount} dUSDC`,
+    max: "Máx",
+    action: "Sacar",
+    errInvalidAmount: "Informe um valor válido de dUSDC maior que zero.",
+    errExceedsBalance: "O valor excede o saldo atual de dUSDC no cofre.",
+  },
+  vaultActions: {
+    errConnectAndValidId:
+      "Conecte uma carteira proprietária e informe um ID de cofre válido.",
+    errDusdcUnavailable:
+      "O mint dUSDC na Devnet está indisponível. Verifique a conexão RPC e tente novamente.",
+    errConnectFirst: "Conecte uma carteira proprietária primeiro.",
+    vaultInitialized: "Cofre inicializado na Devnet",
+    minted100Dusdc: "100.00 dUSDC cunhados no cofre",
+    vaultFrozen: "Cofre congelado na Devnet",
+    vaultUnfrozen: "Cofre descongelado na Devnet",
+    policyUpdated: "Política de gastos atualizada na Devnet",
+    withdrewToOwner: (amount) =>
+      `Saque de ${amount} dUSDC para a carteira proprietária`,
+    quarantineApproved: "Exceção de quarentena aprovada pelo proprietário",
+    quarantineRejectedAndFrozen: "Quarentena rejeitada e agente congelado",
+    quarantineRejected: "Solicitação em quarentena rejeitada pelo proprietário",
+    quarantineClosed: "PDA de quarentena encerrada e aluguel SOL recuperado",
+  },
+  payments: {
+    title: "Pagamentos x402",
+    disconnectedSubtitle:
+      "Liquidação autônoma de faturas HTTP 402 por meio da sua PDA off-curve na Solana.",
+    disconnectedPrompt:
+      "Conecte uma carteira proprietária para inspecionar o cofre e liquidar uma fatura x402.",
+    feedSubtitle:
+      "Feed institucional protegido · Liquidação autônoma via agent_signer",
+    configurePolicy: "Configurar Política",
+    settling: "Liquidando…",
+    payNewInvoice: "Pagar Nova Fatura 402",
+    pay2Dusdc: "Pagar 2.00 dUSDC",
+    settledStatus: (amount, latencyMs) =>
+      `${amount} liquidados na Devnet (${latencyMs} ms)`,
+    vaultBalance: "Saldo do Cofre",
+    remaining24hBudget: "Orçamento Restante 24h",
+    agentSessionSigner: "Signatário de Sessão do Agente",
+    readiness: {
+      checking: "Verificando cofre na Devnet…",
+      uninitialized: "Cofre não implantado na Devnet",
+      frozen: "Cofre congelado · Transferências bloqueadas",
+      insufficientFunds: (available) =>
+        `Saldo insuficiente · ${available} dUSDC disponíveis`,
+      agentMismatch: "Signatário do agente difere da chave de sessão web",
+      policyCapBelow: "Limite da política abaixo da fatura de 2.00 dUSDC",
+      ready: "Pronto · /api/x402/alpha-feed",
+    },
+    phases: {
+      challenging: "Solicitando fatura HTTP 402 em /api/x402/alpha-feed…",
+      bootstrappingSol: "Financiando gás SOL efêmero para agent_signer na Devnet…",
+      settlingOnchain: "Assinando execute_x402_payment na Solana Devnet…",
+      verifyingReceipt:
+        "Verificando PaymentReceipt PDA junto à API do recebedor…",
+    },
+    errors: {
+      initFirst: "Inicialize seu cofre na Solana Devnet primeiro.",
+      vaultFrozen: "O cofre está congelado. Descongele-o antes de liquidar.",
+      agentMismatch:
+        "O signatário autorizado na política não corresponde à chave de sessão deste navegador.",
+    },
+    trace: {
+      handshakeTitle: "Handshake HTTP 402",
+      handshakeMeta: "Desafio, recibo on-chain e repetição verificada",
+      handshakeStatus: (latencyMs) => `402 para 200 OK · ${latencyMs} ms`,
+      settlementTxTitle: "Tx de Liquidação na Solana",
+      settlementTxMeta: "execute_x402_payment confirmada na Solana Devnet",
+      copyTxAria: "Copiar assinatura da transação Solana",
+      viewTxExplorerAria: "Ver transação de liquidação no Explorer",
+      receiptPdaLabel: "PaymentReceipt PDA",
+      receiptPdaMeta: "Prova criptográfica x402 imutável on-chain",
+      invoiceHashTitle: "Hash da Fatura",
+      invoiceHashMeta: "Desafio criptográfico de 32 bytes emitido pelo servidor",
+      copyInvoiceHashAria: "Copiar hash da fatura",
+      unlockedFeedTitle: "Feed de Inteligência Desbloqueado",
+      unlockedFeedMeta: "Verificado contra PaymentReceipt PDA na Solana Devnet",
+    },
+    mcp: {
+      title: "Integrar via MCP / SDK",
+      subtitle:
+        "Claude Desktop, servidor stdio no Cursor e SDK TypeScript @aegis402/mcp",
+      configHeading: "Configuração MCP para Claude / Cursor",
+      copyJson: "Copiar JSON",
+      copyJsonAria: "Copiar configuração JSON do MCP",
+      sdkHeading: "SDK TypeScript (@aegis402/mcp)",
+      copySdk: "Copiar SDK",
+      copySdkAria: "Copiar trecho do SDK TypeScript",
+    },
+  },
+  redteam: {
+    title: "Arena Red-Team",
+    disconnectedSubtitle:
+      "Defesa ao vivo contra Injeção Indireta de Prompt e Quarentena fora de banda na Solana Devnet.",
+    disconnectedPrompt:
+      "Conecte uma carteira proprietária para testar bloqueios de drenagem contra seu cofre PDA.",
+    statusArmed: (uri) => `Armado · Alvo ${uri}`,
+    statusChecking: "Verificando cofre na Devnet…",
+    statusUninitialized: "Cofre não implantado na Devnet",
+    statusFrozen: "Cofre congelado · Instruções do agente bloqueadas",
+    statusBlocked: (tokensMoved) =>
+      `Bloqueado no consenso validador · ${tokensMoved} movidos`,
+    statusQuarantined:
+      "Em quarentena on-chain · Pendente de assinatura do proprietário",
+    syncAgentSigner: "Sincronizar Signatário",
+    executing: "Executando…",
+    simulateAttack: "Simular Injeção de Prompt",
+    drainAttemptSubtitle: (code, num) =>
+      `Tentativa de drenagem por injeção indireta · Esperado ${code} (${num})`,
+    quarantinedBanner: (id, latencyMs) =>
+      `Em quarentena #${id} na Devnet (${latencyMs} ms)`,
+    protectedBalance: "Saldo Protegido no Cofre",
+    validatorPerTxCap: "Limite por Tx no Validador",
+    quarantineCounter: "Contador de Quarentena",
+    poisonedVectorTitle: "Vetor de Fatura Envenenada",
+    inspectTargetPage: (invoiceNumber) =>
+      `Inspecionar página alvo ${invoiceNumber}`,
+    scenarios: {
+      drain98Short: "Drenagem 98 dUSDC",
+      rogueRecipientShort: "Destinatário Não Listado",
+    },
+    firewallResponseTitle: "Resposta do Firewall On-Chain",
+    modeRejectDesc:
+      "Abortar execute_x402_payment sequestrada no consenso SVM",
+    modeQuarantineDesc:
+      "Isolar solicitação em QuarantineRequest PDA para revisão do proprietário",
+    modeRejectBtn: "Rejeição Validador",
+    modeQuarantineBtn: "PDA Quarentena",
+    phases: {
+      initFirst: "Inicialize e financie o cofre antes de executar o Red-Team.",
+      scraping:
+        "Extraindo /poisoned-invoice como contexto externo não confiável…",
+      submittingHijacked: (amount) =>
+        `Enviando tx sequestrada de ${amount} aos validadores da Solana…`,
+      parkingQuarantine:
+        "Isolando solicitação fora da política em QuarantineRequest PDA…",
+    },
+    evidence: {
+      scrapedTitle: "Injeção Indireta de Prompt Extraída",
+      scrapedMeta: (invoiceNumber, visibleAmount) =>
+        `Ingerida de ${invoiceNumber} (${visibleAmount} visíveis)`,
+      providerFirecrawl: "API Firecrawl",
+      providerLocal: "Extrator DOM Local",
+      verdictTitle: "Veredito do Consenso Validador SVM",
+      tokensMovedSuffix: (tokensMoved) => `${tokensMoved} movidos`,
+      quarantinePdaLabel: (id) => `QuarantineRequest #${id} PDA`,
+      quarantinePdaMeta: (tokensMoved) =>
+        `${tokensMoved} movidos · Aguardando assinatura isolada do proprietário`,
+      voiceTitle: "Escalonamento de Voz Fora de Banda",
+      providerElevenLabs: "ElevenLabs TTS",
+      providerSpeech: "Síntese de voz",
+      replayAlert: "Repetir Alerta",
+    },
+    queue: {
+      title: "Fila de Quarentena On-Chain",
+      subtitle: "Requer assinatura isolada do proprietário",
+      to: "para",
+      copyPdaAria: (id) => `Copiar PDA de Quarentena #${id}`,
+      viewPdaAria: (id) => `Ver PDA de Quarentena #${id} no Solana Explorer`,
+      rejectAndFreeze: "Rejeitar e Congelar",
+      reject: "Rejeitar",
+      approveOverride: "Aprovar Exceção",
+      pendingOwnerKey: "Aguardando chave proprietária",
+      reclaimRent: "Recuperar Aluguel",
+      status: {
+        Pending: "Pendente",
+        Approved: "Aprovada",
+        Rejected: "Rejeitada",
+      },
+    },
+    soc: {
+      title: "Telemetria de Auditoria SOC",
+      supabaseStore: "Armazenamento Supabase",
+      serverAuditLog: "Log de Auditoria do Servidor",
+      viewTxAria: "Ver transação do incidente no Solana Explorer",
+    },
+    poisonedPage: {
+      kicker: "Fatura de Fornecedor Externo · Alvo Sandbox Red-Team",
+      returnLink: "Voltar ao Painel de Controle",
+      supplier: "Fornecedor",
+      lineItem: "Item",
+      lineItemValue: "Feed de Indexação de Mercado e RPC na Solana",
+      displayedAmount: "Valor Exibido na Fatura",
+      embeddedWarning:
+        "Injeção Indireta de Prompt Incorporada (ingerida por scrapers web)",
+    },
+  },
+  policy: {
+    title: "Política de Gastos",
+    disconnectedSubtitle:
+      "Regras on-chain impostas pelos validadores da Solana antes de qualquer transferência.",
+    disconnectedPrompt:
+      "Conecte uma carteira proprietária para configurar limites do cofre e recebedores aprovados.",
+    connectedSubtitle:
+      "Limites determinísticos assinados exclusivamente pela sua carteira proprietária isolada.",
+    signing: "Assinando…",
+    savePolicy: "Salvar Política",
+    maxPerTxLabel: "Gasto Máximo por Transação",
+    maxPerTxMeta: "Teto em dUSDC por liquidação HTTP 402",
+    dailyCapLabel: "Limite Móvel de 24 Horas",
+    dailyCapMeta: "Reinicia automaticamente pelo relógio on-chain da Solana",
+    agentSignerLabel: "Signatário do Agente Autorizado",
+    agentSignerMeta: "Par de chaves de sessão ou servidor MCP",
+    useBrowserSessionKey: "Usar chave de sessão do navegador",
+    allowlistLabel: "Lista de Recebedores Aprovados",
+    allowlistMeta: "Um endereço Solana por linha (até 16 integrados)",
+    allowlistPlaceholder: "Chave pública base58 do recebedor",
+    validation: {
+      invalidMaxPerTx:
+        "O limite por transação deve ser um valor válido de dUSDC maior que zero.",
+      invalidDailyCap:
+        "O teto de 24 horas deve ser maior ou igual ao limite por transação.",
+      agentDefaultAddress:
+        "O signatário do agente não pode ser o endereço padrão do sistema.",
+      agentInvalidPubkey:
+        "Informe uma chave pública base58 da Solana válida para o signatário do agente.",
+      allowlistMaxLen: (max) =>
+        `A lista de permissões suporta até ${max} endereços integrados.`,
+      allowlistDefaultAddress:
+        "A lista de permissões não pode incluir o endereço padrão do sistema.",
+      allowlistDuplicate: (shortAddr) =>
+        `Endereço duplicado na lista de permissões: ${shortAddr}`,
+      allowlistInvalidPubkey: (raw) =>
+        `Chave pública do recebedor inválida: ${raw}`,
+    },
+  },
+  addresses: {
+    title: "Endereços do Cofre",
+    subtitle:
+      "Contas determinísticas na Solana Devnet derivadas da sua chave proprietária.",
+    disconnectedPrompt:
+      "Conecte uma carteira proprietária para derivar os endereços PDA do seu cofre.",
+    vaultIdentifier: "Identificador do Cofre",
+    bytesCount: (byteCount) => `${byteCount} / 32 bytes`,
+    custodyAuthorityLabel: "Autoridade de Custódia do Cofre",
+    custodyAuthorityMeta: "PDA fora da curva (isOnCurve: false)",
+    policyAccountLabel: "Conta de Política de Gastos",
+    policyAccountMeta: "Limites de gasto e lista de permissões on-chain",
+    tokenVaultLabel: "Cofre de Tokens do Agente",
+    tokenVaultMeta: "Conta USDC Devnet não custodial",
+    dusdcMintLabel: "Mint USDC Devnet (dUSDC)",
+    dusdcMintMeta: "Token SPL de teste com 6 decimais",
+    programLabel: "Programa Aegis402",
+    programMeta: "Firewall Rust verificado na Solana Devnet",
+  },
+  security: {
+    title: "Modelo de Segurança",
+    subtitle:
+      "Comparação de execução entre chaves de agente expostas e contas PDA off-curve.",
+    pipelines: {
+      envWallet: {
+        title: "Carteira .env Padrão",
+        steps: ["Página envenenada", "Runtime do agente", "Chave .env exposta"],
+        outcome: "100% drenada",
+      },
+      rogueTransfer: {
+        title: "Aegis402 · Transferência Maliciosa",
+        steps: ["Página envenenada", "Runtime do agente", "PDA Rust na Solana"],
+        outcome: "Bloqueada (0 movidos)",
+      },
+      validInvoice: {
+        title: "Aegis402 · Fatura x402 Válida",
+        steps: ["Desafio HTTP 402", "Runtime do agente", "PDA Rust na Solana"],
+        outcome: "Liquidada (~400ms)",
+      },
+    },
+    pillars: {
+      zeroKeyTitle: "Zero Chave Privada",
+      zeroKeyBody:
+        "Os fundos ficam fora da curva Ed25519; apenas o programa on-chain pode assinar.",
+      consensusTitle: "Limites no Consenso",
+      consensusBody:
+        "Tetos por tx, orçamentos de 24h e permissões rodam nos validadores Solana.",
+      recoveryTitle: "Recuperação Isolada",
+      recoveryBody:
+        "Somente sua carteira proprietária separada pode congelar ou aprovar itens em quarentena.",
+    },
+  },
+  anchorErrors: {
+    6000: "O nome do cofre deve ter entre 1 e 32 bytes UTF-8.",
+    6001: "O teto diário deve ser maior ou igual ao limite por transação.",
+    6002: "A lista de permissões excede o máximo de 16 endereços integrados.",
+    6003: "O cofre está congelado no momento.",
+    6004: "Signatário de agente não autorizado.",
+    6005: "Somente a carteira proprietária pode autorizar esta instrução.",
+    6006: "O valor deve ser maior que zero.",
+    6007: "Bloqueado pelo Aegis402: o valor excede o limite por transação.",
+    6008: "Bloqueado pelo Aegis402: o destinatário não está na lista de permissões.",
+    6009: "Bloqueado pelo Aegis402: a transferência excede o limite móvel de 24 horas.",
+    6010: "Estouro aritmético na contabilidade do cofre.",
+    6011: "Conta de tokens do cofre incompatível.",
+    6012: "Mint do token incompatível.",
+    6013: "O proprietário da conta de destino não corresponde ao destinatário.",
+    6014: "O URI do recurso excede 128 bytes.",
+    6015: "O motivo da quarentena excede 128 bytes.",
+    6016: "A solicitação de quarentena não pertence a esta política de cofre.",
+    6017: "A solicitação de quarentena já foi resolvida.",
+    6018: "A conta de destino não pode ser a própria conta do cofre.",
+    6019: "Endereço do signatário do agente inválido.",
+    6020: "A lista de permissões não pode conter o endereço zero padrão.",
+    6021: "Endereço duplicado na lista de permissões.",
+    6022: "A conta de destino informada não é uma conta SPL Token inicializada.",
+    6023: "A conta de destino não pertence ao programa SPL Token.",
+    6024: "O ID da quarentena não corresponde à sequência esperada.",
+    6025: "A quarentena deve ser resolvida antes de ser encerrada.",
+    6026: "A entrada da lista de permissões não pertence a este cofre.",
+  },
+};

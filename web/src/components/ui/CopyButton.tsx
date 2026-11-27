@@ -2,6 +2,7 @@
 
 import { Check, Copy } from "lucide-react";
 import { useCopyFeedback } from "@/hooks/useCopyFeedback";
+import { useI18n } from "@/i18n";
 
 export interface CopyButtonProps {
   readonly value: string;
@@ -11,7 +12,8 @@ export interface CopyButtonProps {
 
 export function CopyButton({ value, ariaLabel, label }: CopyButtonProps) {
   const { copied, copyText } = useCopyFeedback();
-  const effectiveAriaLabel = copied ? "Copied" : ariaLabel;
+  const { m } = useI18n();
+  const effectiveAriaLabel = copied ? m.common.copied : ariaLabel;
 
   if (label !== undefined) {
     return (
@@ -28,7 +30,7 @@ export function CopyButton({ value, ariaLabel, label }: CopyButtonProps) {
         ) : (
           <Copy className="h-3.5 w-3.5" aria-hidden="true" />
         )}
-        <span>{copied ? "Copied" : label}</span>
+        <span>{copied ? m.common.copied : label}</span>
       </button>
     );
   }

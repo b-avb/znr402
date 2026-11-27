@@ -14,6 +14,7 @@ import Image from "next/image";
 import { useCallback, useEffect, useState } from "react";
 import { Modal } from "@/components/ui/Modal";
 import { useOwnerWallet } from "@/hooks/useOwnerWallet";
+import { useI18n } from "@/i18n";
 
 export function ConnectWalletModal() {
   const {
@@ -24,6 +25,7 @@ export function ConnectWalletModal() {
     isPollarReady,
     storageDegraded,
   } = useOwnerWallet();
+  const { m } = useI18n();
 
   const {
     wallets,
@@ -53,13 +55,11 @@ export function ConnectWalletModal() {
       closeConnectModal();
     } catch (err: unknown) {
       setWalletError(
-        err instanceof Error
-          ? err.message
-          : "Wallet connection was cancelled or rejected.",
+        err instanceof Error ? err.message : m.walletModal.cancelledOrRejected,
       );
       setInstallUrl(null);
     }
-  }, [connect, closeConnectModal]);
+  }, [connect, closeConnectModal, m.walletModal.cancelledOrRejected]);
 
   useEffect(() => {
     if (!isConnectModalOpen || !pendingWalletName) {
@@ -82,7 +82,7 @@ export function ConnectWalletModal() {
 
     if (!isReady) {
       setWalletError(
-        `${walletItem.adapter.name} browser extension is not installed.`,
+        m.walletModal.extensionNotInstalled(walletItem.adapter.name),
       );
       setInstallUrl(walletItem.adapter.url || null);
       return;
@@ -110,13 +110,13 @@ export function ConnectWalletModal() {
           id="connect-wallet-title"
           className="text-[14px] font-medium text-zinc-100"
         >
-          Connect Owner Wallet
+          {m.walletModal.title}
         </h2>
 
         <button
           type="button"
           onClick={closeConnectModal}
-          aria-label="Close wallet connection dialog"
+          aria-label={m.walletModal.closeAria}
           className="inline-flex h-7 w-7 items-center justify-center rounded-md text-zinc-500 transition-colors hover:bg-white/[0.06] hover:text-zinc-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/40"
         >
           <X className="h-4 w-4" aria-hidden="true" />
@@ -126,7 +126,7 @@ export function ConnectWalletModal() {
       <div className="divide-y divide-white/[0.06]">
         {storageDegraded ? (
           <div role="status" className="px-4 py-2.5 text-[12px] text-amber-300">
-            Session restricted to in-memory storage for this tab.
+            {m.walletModal.storageDegraded}
           </div>
         ) : null}
 
@@ -140,7 +140,7 @@ export function ConnectWalletModal() {
                 rel="noopener noreferrer"
                 className="mt-1 inline-flex items-center gap-1 font-medium text-zinc-200 underline"
               >
-                <span>Install browser extension</span>
+                <span>{m.walletModal.installExtension}</span>
                 <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
               </a>
             ) : null}
@@ -160,12 +160,12 @@ export function ConnectWalletModal() {
             />
             <span className="min-w-0">
               <span className="block text-[13px] font-medium text-zinc-100">
-                Continue with Pollar
+                {m.walletModal.continueWithPollar}
               </span>
               <span className="block text-[12px] text-zinc-500">
                 {isPollarReady
-                  ? "Email, social, or passkey"
-                  : "Preparing session…"}
+                  ? m.walletModal.pollarReadySubtitle
+                  : m.walletModal.pollarPreparingSubtitle}
               </span>
             </span>
           </span>
@@ -180,10 +180,10 @@ export function ConnectWalletModal() {
         {wallets.map((walletItem) => {
           const stateLabel =
             walletItem.readyState === WalletReadyState.Installed
-              ? "Installed"
+              ? m.walletModal.stateInstalled
               : walletItem.readyState === WalletReadyState.Loadable
-                ? "Web / App"
-                : "Install";
+                ? m.walletModal.stateWebApp
+                : m.walletModal.stateInstall;
           const hasDataIcon =
             typeof walletItem.adapter.icon === "string" &&
             walletItem.adapter.icon.startsWith("data:image/");
@@ -237,10 +237,10 @@ export function ConnectWalletModal() {
             />
             <span className="min-w-0">
               <span className="block text-[13px] font-medium text-zinc-200">
-                Devnet Sandbox Signer
+                {m.walletModal.sandboxTitle}
               </span>
               <span className="block text-[12px] text-zinc-500">
-                Instant browser keypair · No extension
+                {m.walletModal.sandboxSubtitle}
               </span>
             </span>
           </span>
@@ -253,7 +253,7 @@ export function ConnectWalletModal() {
       </div>
 
       <div className="border-t border-white/[0.06] px-4 py-2.5 text-[11px] text-zinc-500">
-        Non-custodial · Owner keys never enter agent memory
+        {m.walletModal.footerNote}
       </div>
     </Modal>
   );

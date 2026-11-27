@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/Button";
 import type { VaultActionKind } from "@/hooks/useVaultControl";
+import { useI18n } from "@/i18n";
 import { formatTokenUnits, parseTokenUnits } from "@/lib/format";
 
 export interface OwnerWithdrawRowProps {
@@ -21,16 +22,17 @@ export function OwnerWithdrawRow({
   onValidationError,
 }: OwnerWithdrawRowProps) {
   const [withdrawInput, setWithdrawInput] = useState<string>("10.00");
+  const { m } = useI18n();
 
   const handleSubmit = async () => {
     onValidationError(null);
     const parsed = parseTokenUnits(withdrawInput, 6);
     if (parsed === null || parsed <= 0n) {
-      onValidationError("Enter a valid dUSDC amount greater than zero.");
+      onValidationError(m.withdraw.errInvalidAmount);
       return;
     }
     if (vaultDusdcRaw !== null && parsed > vaultDusdcRaw) {
-      onValidationError("Amount exceeds current vault dUSDC balance.");
+      onValidationError(m.withdraw.errExceedsBalance);
       return;
     }
     await onWithdraw(parsed);
@@ -43,10 +45,10 @@ export function OwnerWithdrawRow({
           htmlFor="withdraw-amount-input"
           className="text-[13px] font-medium text-zinc-200"
         >
-          Withdraw to Owner
+          {m.withdraw.label}
         </label>
         <div className="text-[12px] text-zinc-500">
-          Owner wallet balance: {ownerDusdcFormatted} dUSDC
+          {m.withdraw.ownerBalanceMeta(ownerDusdcFormatted)}
         </div>
       </div>
 
@@ -71,7 +73,7 @@ export function OwnerWithdrawRow({
             }
             className="text-[11px] font-mono text-zinc-500 hover:text-zinc-200"
           >
-            Max
+            {m.withdraw.max}
           </button>
         ) : null}
         <Button
@@ -85,7 +87,7 @@ export function OwnerWithdrawRow({
             void handleSubmit();
           }}
         >
-          Withdraw
+          {m.withdraw.action}
         </Button>
       </div>
     </div>

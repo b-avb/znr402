@@ -1,4 +1,5 @@
-/** @type {import('next').NextConfig} */
+import { PHASE_DEVELOPMENT_SERVER } from "next/constants.js";
+
 const securityHeaders = [
   {
     key: "X-DNS-Prefetch-Control",
@@ -26,31 +27,36 @@ const securityHeaders = [
   },
 ];
 
-const nextConfig = {
-  reactStrictMode: true,
-  poweredByHeader: false,
-  transpilePackages: ["@aegis402/mcp"],
-  async headers() {
-    return [
-      {
-        source: "/(.*)",
-        headers: securityHeaders,
-      },
-    ];
-  },
-  webpack: (config, { isServer }) => {
-    if (!isServer) {
-      config.resolve.fallback = {
-        ...config.resolve.fallback,
-        fs: false,
-        net: false,
-        tls: false,
-        os: false,
-        path: false,
-      };
-    }
-    return config;
-  },
-};
+/** @param {string} phase */
+export default function createNextConfig(phase) {
+  /** @type {import('next').NextConfig} */
+  const nextConfig = {
+    distDir: phase === PHASE_DEVELOPMENT_SERVER ? ".next-dev" : ".next",
+    reactStrictMode: true,
+    poweredByHeader: false,
+    transpilePackages: ["@aegis402/mcp"],
+    async headers() {
+      return [
+        {
+          source: "/(.*)",
+          headers: securityHeaders,
+        },
+      ];
+    },
+    webpack: (config, { isServer }) => {
+      if (!isServer) {
+        config.resolve.fallback = {
+          ...config.resolve.fallback,
+          fs: false,
+          net: false,
+          tls: false,
+          os: false,
+          path: false,
+        };
+      }
+      return config;
+    },
+  };
 
-export default nextConfig;
+  return nextConfig;
+}

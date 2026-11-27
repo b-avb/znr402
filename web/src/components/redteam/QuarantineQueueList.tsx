@@ -4,6 +4,7 @@ import { ArrowUpRight } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { CopyButton } from "@/components/ui/CopyButton";
 import { PUBLIC_APP_CONFIG } from "@/config/env";
+import { useI18n } from "@/i18n";
 import {
   explorerAddressUrl,
   formatTokenUnits,
@@ -30,6 +31,9 @@ export function QuarantineQueueList({
   onResolve,
   onClose,
 }: QuarantineQueueListProps) {
+  const { m } = useI18n();
+  const q = m.redteam.queue;
+
   if (items.length === 0) {
     return null;
   }
@@ -37,17 +41,14 @@ export function QuarantineQueueList({
   return (
     <div className="mt-8 border-t border-white/[0.06] pt-5">
       <div className="flex items-baseline justify-between gap-4">
-        <h2 className="text-[13px] font-medium text-zinc-200">
-          On-Chain Quarantine Queue
-        </h2>
-        <span className="text-[12px] text-zinc-500">
-          Isolated owner signature required
-        </span>
+        <h2 className="text-[13px] font-medium text-zinc-200">{q.title}</h2>
+        <span className="text-[12px] text-zinc-500">{q.subtitle}</span>
       </div>
 
       <div className="mt-2 divide-y divide-white/[0.06] border-b border-white/[0.06]">
         {items.map((item) => {
           const { decoded } = item;
+          const reqId = decoded.requestId.toString();
           const amountText = `${formatTokenUnits(decoded.amount, 6, 2)} dUSDC`;
           const recipientBase58 = decoded.proposedRecipient.toBase58();
           const statusDot =
@@ -69,9 +70,9 @@ export function QuarantineQueueList({
                     aria-hidden="true"
                   />
                   <span className="font-mono font-medium text-zinc-100">
-                    #{decoded.requestId.toString()} · {amountText}
+                    #{reqId} · {amountText}
                   </span>
-                  <span className="text-zinc-500">to</span>
+                  <span className="text-zinc-500">{q.to}</span>
                   <code
                     title={recipientBase58}
                     className="font-mono text-[12px] text-zinc-300"
@@ -80,7 +81,7 @@ export function QuarantineQueueList({
                   </code>
                   <CopyButton
                     value={item.pda}
-                    ariaLabel={`Copy Quarantine #${decoded.requestId.toString()} PDA`}
+                    ariaLabel={q.copyPdaAria(reqId)}
                   />
                   <a
                     href={explorerAddressUrl(
@@ -89,7 +90,7 @@ export function QuarantineQueueList({
                     )}
                     target="_blank"
                     rel="noopener noreferrer"
-                    aria-label={`View Quarantine #${decoded.requestId.toString()} PDA on Solana Explorer`}
+                    aria-label={q.viewPdaAria(reqId)}
                     className="inline-flex h-6 w-6 items-center justify-center rounded text-zinc-500 hover:text-zinc-200"
                   >
                     <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -109,7 +110,7 @@ export function QuarantineQueueList({
                         disabled={busy}
                         onClick={() => onResolve(item, false, true)}
                       >
-                        Reject &amp; Freeze
+                        {q.rejectAndFreeze}
                       </Button>
                       <Button
                         variant="secondary"
@@ -117,7 +118,7 @@ export function QuarantineQueueList({
                         disabled={busy}
                         onClick={() => onResolve(item, false, false)}
                       >
-                        Reject
+                        {q.reject}
                       </Button>
                       <Button
                         variant="ghost"
@@ -125,18 +126,18 @@ export function QuarantineQueueList({
                         disabled={busy}
                         onClick={() => onResolve(item, true, false)}
                       >
-                        Approve Override
+                        {q.approveOverride}
                       </Button>
                     </>
                   ) : (
                     <span className="text-[12px] text-zinc-500">
-                      Pending owner key
+                      {q.pendingOwnerKey}
                     </span>
                   )
                 ) : (
                   <>
                     <span className="font-mono text-[12px] text-zinc-400">
-                      {decoded.status}
+                      {q.status[decoded.status]}
                     </span>
                     {canSignOwner ? (
                       <Button
@@ -145,7 +146,7 @@ export function QuarantineQueueList({
                         disabled={busy}
                         onClick={() => onClose(item)}
                       >
-                        Reclaim Rent
+                        {q.reclaimRent}
                       </Button>
                     ) : null}
                   </>

@@ -9,10 +9,13 @@ import {
   DEFAULT_MAX_PER_TX_RAW,
   useVaultControl,
 } from "@/hooks/useVaultControl";
+import { useI18n } from "@/i18n";
 import { formatTokenUnits } from "@/lib/format";
 import { validatePolicyFormInput } from "@/lib/policy-form";
 
 export function PolicyView() {
+  const { locale, m } = useI18n();
+  const p = m.policy;
   const { connected, canSignAnchorTransactions, openConnectModal } =
     useOwnerWallet();
 
@@ -60,18 +63,18 @@ export function PolicyView() {
     return (
       <div className="mx-auto w-full max-w-3xl">
         <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-zinc-100">
-          Spend Policy
+          {p.title}
         </h1>
         <p className="mt-1 text-[13px] text-zinc-400">
-          On-chain guardrails enforced by Solana validators before any token moves.
+          {p.disconnectedSubtitle}
         </p>
 
         <div className="mt-8 flex items-center justify-between gap-4 border-y border-white/[0.06] py-5">
           <span className="text-[13px] text-zinc-400">
-            Connect an owner wallet to configure vault limits and merchant allowlists.
+            {p.disconnectedPrompt}
           </span>
           <Button variant="primary" size="sm" onClick={openConnectModal}>
-            Connect Wallet
+            {m.common.connectWallet}
           </Button>
         </div>
       </div>
@@ -80,12 +83,15 @@ export function PolicyView() {
 
   const handleSubmit = async () => {
     setValidationError(null);
-    const parsed = validatePolicyFormInput({
-      maxPerTxText,
-      dailyCapText,
-      agentSignerText,
-      allowlistText,
-    });
+    const parsed = validatePolicyFormInput(
+      {
+        maxPerTxText,
+        dailyCapText,
+        agentSignerText,
+        allowlistText,
+      },
+      locale,
+    );
 
     if (!parsed.ok) {
       setValidationError(parsed.error);
@@ -107,10 +113,10 @@ export function PolicyView() {
       <div className="flex flex-wrap items-baseline justify-between gap-4">
         <div>
           <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-zinc-100">
-            Spend Policy
+            {p.title}
           </h1>
           <p className="mt-1 text-[13px] text-zinc-400">
-            Deterministic spend limits signed exclusively by your isolated owner wallet.
+            {p.connectedSubtitle}
           </p>
         </div>
 
@@ -125,14 +131,14 @@ export function PolicyView() {
             }}
           >
             {isSaving
-              ? "Signing…"
+              ? p.signing
               : isVaultInitialized
-                ? "Save Policy"
-                : "Initialize Vault"}
+                ? p.savePolicy
+                : m.common.initializeVault}
           </Button>
         ) : (
           <Button variant="primary" size="sm" onClick={openConnectModal}>
-            Connect Signer
+            {m.common.connectSigner}
           </Button>
         )}
       </div>
@@ -151,11 +157,9 @@ export function PolicyView() {
               htmlFor="policy-max-per-tx"
               className="text-[13px] font-medium text-zinc-200"
             >
-              Max Spend per Transaction
+              {p.maxPerTxLabel}
             </label>
-            <div className="text-[12px] text-zinc-500">
-              dUSDC ceiling per HTTP 402 settlement
-            </div>
+            <div className="text-[12px] text-zinc-500">{p.maxPerTxMeta}</div>
           </div>
 
           <input
@@ -174,11 +178,9 @@ export function PolicyView() {
               htmlFor="policy-daily-cap"
               className="text-[13px] font-medium text-zinc-200"
             >
-              24-Hour Rolling Cap
+              {p.dailyCapLabel}
             </label>
-            <div className="text-[12px] text-zinc-500">
-              Resets automatically via on-chain Solana Clock
-            </div>
+            <div className="text-[12px] text-zinc-500">{p.dailyCapMeta}</div>
           </div>
 
           <input
@@ -197,10 +199,10 @@ export function PolicyView() {
               htmlFor="policy-agent-signer"
               className="text-[13px] font-medium text-zinc-200"
             >
-              Authorized Agent Signer
+              {p.agentSignerLabel}
             </label>
             <div className="flex items-center gap-2 text-[12px] text-zinc-500">
-              <span>Session or MCP keypair</span>
+              <span>{p.agentSignerMeta}</span>
               {sessionAgentAddress &&
               agentSignerText.trim() !== sessionAgentAddress ? (
                 <button
@@ -208,7 +210,7 @@ export function PolicyView() {
                   onClick={() => setAgentSignerText(sessionAgentAddress)}
                   className="text-zinc-300 underline hover:text-white"
                 >
-                  Use browser session key
+                  {p.useBrowserSessionKey}
                 </button>
               ) : null}
             </div>
@@ -231,11 +233,9 @@ export function PolicyView() {
               htmlFor="policy-allowlist"
               className="text-[13px] font-medium text-zinc-200"
             >
-              Approved Merchant Allowlist
+              {p.allowlistLabel}
             </label>
-            <div className="text-[12px] text-zinc-500">
-              One Solana address per line (up to 16 inline)
-            </div>
+            <div className="text-[12px] text-zinc-500">{p.allowlistMeta}</div>
           </div>
 
           <textarea
@@ -244,7 +244,7 @@ export function PolicyView() {
             value={allowlistText}
             onChange={(event) => setAllowlistText(event.target.value)}
             spellCheck={false}
-            placeholder="Merchant base58 public key"
+            placeholder={p.allowlistPlaceholder}
             className="w-full rounded-md border border-white/[0.08] bg-white/[0.03] px-3 py-2 font-mono text-[12px] leading-relaxed text-zinc-100 placeholder:text-zinc-600 focus:border-white/30 focus:outline-none sm:w-80"
           />
         </div>

@@ -14,6 +14,7 @@ export const voiceAlertRequestSchema = z.object({
   amountFormatted: z.string().trim().min(1).max(40),
   recipientShort: z.string().trim().min(3).max(48),
   errorCode: z.string().trim().max(64).optional(),
+  locale: z.enum(["en", "es", "pt"]).optional(),
 });
 
 export interface VoiceAlertResponse {
@@ -21,11 +22,36 @@ export interface VoiceAlertResponse {
   readonly provider: "elevenlabs" | "browser-speech";
   readonly spokenText: string;
   readonly audioDataUri: string | null;
+  readonly locale?: "en" | "es" | "pt";
 }
 
 export function buildSecurityAlertSpeech(
   input: z.infer<typeof voiceAlertRequestSchema>,
 ): string {
+  const locale = input.locale ?? "en";
+
+  if (locale === "es") {
+    switch (input.eventType) {
+      case "consensus_blocked":
+        return `Alerta de seguridad de Aegis 402. El intento de inyección de prompt por ${input.amountFormatted} hacia ${input.recipientShort} fue rechazado por los validadores de Solana${input.errorCode ? ` con ${input.errorCode}` : ""}. Cero tokens movidos.`;
+      case "quarantine_created":
+        return `Alerta de cuarentena de Aegis 402. La transferencia fuera de política de ${input.amountFormatted} hacia ${input.recipientShort} quedó aislada on-chain esperando firma del propietario. Cero tokens movidos.`;
+      case "quarantine_rejected":
+        return `Confirmación de Aegis 402. La solicitud en cuarentena por ${input.amountFormatted} fue rechazada por la clave propietaria.`;
+    }
+  }
+
+  if (locale === "pt") {
+    switch (input.eventType) {
+      case "consensus_blocked":
+        return `Alerta de segurança do Aegis 402. A tentativa de injeção de prompt de ${input.amountFormatted} para ${input.recipientShort} foi rejeitada pelos validadores da Solana${input.errorCode ? ` com ${input.errorCode}` : ""}. Zero tokens movidos.`;
+      case "quarantine_created":
+        return `Alerta de quarentena do Aegis 402. A transferência fora da política de ${input.amountFormatted} para ${input.recipientShort} foi isolada on-chain aguardando assinatura do proprietário. Zero tokens movidos.`;
+      case "quarantine_rejected":
+        return `Confirmação do Aegis 402. A solicitação em quarentena de ${input.amountFormatted} foi rejeitada pela chave proprietária.`;
+    }
+  }
+
   switch (input.eventType) {
     case "consensus_blocked":
       return `Aegis 402 security alert. Prompt injection attempt for ${input.amountFormatted} to ${input.recipientShort} was rejected by Solana validators${input.errorCode ? ` with ${input.errorCode}` : ""}. Zero tokens moved.`;
@@ -40,6 +66,7 @@ export async function synthesizeSecurityVoiceAlert(
   input: z.infer<typeof voiceAlertRequestSchema>,
 ): Promise<VoiceAlertResponse> {
   const spokenText = buildSecurityAlertSpeech(input);
+  const resolvedLocale = input.locale ?? "en";
   const apiKey = process.env.ELEVENLABS_API_KEY?.trim() ?? "";
   if (!apiKey) {
     return {
@@ -47,6 +74,7 @@ export async function synthesizeSecurityVoiceAlert(
       provider: "browser-speech",
       spokenText,
       audioDataUri: null,
+      locale: resolvedLocale,
     };
   }
 

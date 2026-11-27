@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import { OwnerSessionProvider } from "@/hooks/useOwnerWallet";
 import { VaultControlProvider } from "@/hooks/useVaultControl";
+import { I18nProvider } from "@/i18n";
 import { PollarAuthBoundary } from "./PollarAuthBoundary";
 import { SolanaWalletProvider } from "./SolanaWalletProvider";
 
@@ -12,12 +13,14 @@ interface AppProvidersProps {
 
 export function AppProviders({ children }: AppProvidersProps) {
   return (
-    <SolanaWalletProvider>
-      <PollarAuthBoundary>
-        <OwnerSessionProvider>
-          <VaultControlProvider>{children}</VaultControlProvider>
-        </OwnerSessionProvider>
-      </PollarAuthBoundary>
-    </SolanaWalletProvider>
+    <I18nProvider>
+      <SolanaWalletProvider>
+        <PollarAuthBoundary>
+          <OwnerSessionProvider>
+            <VaultControlProvider>{children}</VaultControlProvider>
+          </OwnerSessionProvider>
+        </PollarAuthBoundary>
+      </SolanaWalletProvider>
+    </I18nProvider>
   );
 }

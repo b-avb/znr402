@@ -12,6 +12,7 @@ import {
   useState,
 } from "react";
 import { PUBLIC_APP_CONFIG } from "@/config/env";
+import { useI18n } from "@/i18n";
 import {
   activateSandboxOwnerKeypair,
   deactivateSandboxOwnerKeypair,
@@ -32,12 +33,6 @@ import type {
   SignableSolanaTransaction,
 } from "@/types/wallet";
 
-const SIGNING_ERR_EMBEDDED =
-  "Your Pollar email/passkey session is active for vault inspection and funding. Switch to Phantom, Solflare, or Devnet Sandbox Signer to sign on-chain policy transactions.";
-
-const SIGNING_ERR_NONE =
-  "No owner wallet is connected. Connect via Pollar, a Solana browser wallet, or Devnet Sandbox Signer first.";
-
 const OwnerSessionContext = createContext<OwnerSessionContextValue | null>(
   null,
 );
@@ -50,6 +45,8 @@ export function OwnerSessionProvider({ children }: OwnerSessionProviderProps) {
   const { connection } = useConnection();
   const walletAdapter = useWallet();
   const pollar = usePollarBridge();
+  const { locale, m } = useI18n();
+  const ws = m.walletSession;
 
   const [vaultName, setVaultName] = useState<string>(DEFAULT_VAULT_NAME);
   const [sandboxKeypair, setSandboxKeypair] = useState<Keypair | null>(null);
@@ -78,14 +75,14 @@ export function OwnerSessionProvider({ children }: OwnerSessionProviderProps) {
   const resolvedIdentity = useMemo(() => {
     if (walletAdapter.connected && walletAdapterPublicKey) {
       const adapterName =
-        walletAdapter.wallet?.adapter.name ?? "Solana Wallet";
+        walletAdapter.wallet?.adapter.name ?? ws.solanaWalletFallback;
       return {
         connected: true,
         verified: true,
         publicKey: walletAdapterPublicKey,
         address: walletAdapterPublicKey.toBase58(),
         authSource: "solana-wallet-adapter" as OwnerAuthSource,
-        providerLabel: `${adapterName} · Browser Signer`,
+        providerLabel: ws.browserSigner(adapterName),
         canSignAnchorTransactions: Boolean(walletAdapter.signTransaction),
       };
     }
@@ -101,9 +98,7 @@ export function OwnerSessionProvider({ children }: OwnerSessionProviderProps) {
         authSource: (isExternalPollar
           ? "pollar-external"
           : "pollar-embedded") as OwnerAuthSource,
-        providerLabel: isExternalPollar
-          ? "Pollar SIWS · External Signer"
-          : "Pollar · Email / Passkey Wallet",
+        providerLabel: isExternalPollar ? ws.pollarExternal : ws.pollarEmbedded,
         canSignAnchorTransactions:
           isExternalPollar && pollar.verified && pollar.getClient !== null,
       };
@@ -116,7 +111,7 @@ export function OwnerSessionProvider({ children }: OwnerSessionProviderProps) {
         publicKey: sandboxKeypair.publicKey,
         address: sandboxKeypair.publicKey.toBase58(),
         authSource: "devnet-sandbox" as OwnerAuthSource,
-        providerLabel: "Sandbox · Ephemeral Owner",
+        providerLabel: ws.sandboxOwner,
         canSignAnchorTransactions: true,
       };
     }
@@ -127,7 +122,7 @@ export function OwnerSessionProvider({ children }: OwnerSessionProviderProps) {
       publicKey: null,
       address: null,
       authSource: null,
-      providerLabel: "Disconnected",
+      providerLabel: ws.disconnected,
       canSignAnchorTransactions: false,
     };
   }, [
@@ -141,6 +136,7 @@ export function OwnerSessionProvider({ children }: OwnerSessionProviderProps) {
     pollar.getClient,
     pollarPublicKey,
     sandboxKeypair,
+    ws,
   ]);
 
   useEffect(() => {
@@ -167,9 +163,7 @@ export function OwnerSessionProvider({ children }: OwnerSessionProviderProps) {
       .catch((err: unknown) => {
         if (!cancelled) {
           setBalanceError(
-            err instanceof Error
-              ? err.message
-              : "Unable to reach Solana Devnet RPC.",
+            err instanceof Error ? err.message : ws.rpcUnreachable,
           );
           setBalanceLoading(false);
         }
@@ -199,7 +193,7 @@ export function OwnerSessionProvider({ children }: OwnerSessionProviderProps) {
         });
       }
     };
-  }, [connection, resolvedIdentity.publicKey, refreshNonce]);
+  }, [connection, resolvedIdentity.publicKey, refreshNonce, ws.rpcUnreachable]);
 
   const vaultPreviewOutcome = useMemo(
     () =>
@@ -207,8 +201,9 @@ export function OwnerSessionProvider({ children }: OwnerSessionProviderProps) {
         resolvedIdentity.publicKey,
         vaultName,
         PUBLIC_APP_CONFIG.aegisProgramId,
+        locale,
       ),
-    [resolvedIdentity.publicKey, vaultName],
+    [resolvedIdentity.publicKey, vaultName, locale],
   );
 
   const refreshSolBalance = useCallback(async () => {
@@ -302,12 +297,12 @@ export function OwnerSessionProvider({ children }: OwnerSessionProviderProps) {
         pollar.isAuthenticated &&
         pollar.solanaWalletInfo?.custody === "internal"
       ) {
-        throw new Error(SIGNING_ERR_EMBEDDED);
+        throw new Error(ws.signingErrEmbedded);
       }
 
-      throw new Error(SIGNING_ERR_NONE);
+      throw new Error(ws.signingErrNone);
     },
-    [walletAdapter, pollar, sandboxKeypair],
+    [walletAdapter, pollar, sandboxKeypair, ws.signingErrEmbedded, ws.signingErrNone],
   );
 
   const contextValue = useMemo<OwnerSessionContextValue>(

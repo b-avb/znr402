@@ -13,6 +13,7 @@ import {
 } from "react";
 import { PUBLIC_APP_CONFIG } from "@/config/env";
 import { useOwnerWallet } from "@/hooks/useOwnerWallet";
+import { useI18n } from "@/i18n";
 import { formatBlockchainError } from "@/lib/aegis-errors";
 import { getOrCreateAgentSessionKeypair } from "@/lib/browser-signers";
 import { formatTokenUnits } from "@/lib/format";
@@ -103,6 +104,8 @@ export function VaultControlProvider({
   readonly children: ReactNode;
 }) {
   const { connection } = useConnection();
+  const { locale, m } = useI18n();
+  const va = m.vaultActions;
   const {
     connected,
     publicKey: ownerPublicKey,
@@ -279,7 +282,7 @@ export function VaultControlProvider({
         await refreshVaultState();
         return sig;
       } catch (err: unknown) {
-        setActionError(formatBlockchainError(err));
+        setActionError(formatBlockchainError(err, locale));
         return null;
       } finally {
         setActionPending(null);
@@ -291,19 +294,18 @@ export function VaultControlProvider({
       connection,
       signOwnerTransaction,
       refreshVaultState,
+      locale,
     ],
   );
 
   const initializeVault = useCallback(
     async (override?: Partial<PolicyDraftInput>) => {
       if (!ownerPublicKey || !vaultPreview) {
-        setActionError("Connect an owner wallet and enter a valid vault ID.");
+        setActionError(va.errConnectAndValidId);
         return;
       }
       if (!faucetMeta.dusdcMint) {
-        setActionError(
-          "Devnet dUSDC mint is unavailable. Verify RPC connectivity and try again.",
-        );
+        setActionError(va.errDusdcUnavailable);
         return;
       }
 
@@ -320,7 +322,7 @@ export function VaultControlProvider({
 
       await runOwnerTxAction(
         "initialize",
-        "Vault initialized on Devnet",
+        va.vaultInitialized,
         () =>
           new Transaction().add(
             buildInitializeVaultInstruction({
@@ -343,12 +345,13 @@ export function VaultControlProvider({
       faucetMeta.defaultMerchant,
       sessionAgentAddress,
       runOwnerTxAction,
+      va,
     ],
   );
 
   const mintJudgeDusdc = useCallback(async () => {
     if (!ownerPublicKey || !vaultPreview) {
-      setActionError("Connect an owner wallet first.");
+      setActionError(va.errConnectFirst);
       return;
     }
     setActionPending("faucet");
@@ -360,14 +363,21 @@ export function VaultControlProvider({
         agentAddress: sessionAgentAddress || undefined,
       });
       setLastSignature(sig);
-      setLastActionLabel("Minted 100.00 dUSDC into vault");
+      setLastActionLabel(va.minted100Dusdc);
       await refreshVaultState();
     } catch (err: unknown) {
-      setActionError(formatBlockchainError(err));
+      setActionError(formatBlockchainError(err, locale));
     } finally {
       setActionPending(null);
     }
-  }, [ownerPublicKey, vaultPreview, sessionAgentAddress, refreshVaultState]);
+  }, [
+    ownerPublicKey,
+    vaultPreview,
+    sessionAgentAddress,
+    refreshVaultState,
+    va,
+    locale,
+  ]);
 
   const setVaultFreeze = useCallback(
     async (nextFrozen: boolean) => {
@@ -376,7 +386,7 @@ export function VaultControlProvider({
       }
       await runOwnerTxAction(
         "freeze",
-        nextFrozen ? "Vault frozen on Devnet" : "Vault unfrozen on Devnet",
+        nextFrozen ? va.vaultFrozen : va.vaultUnfrozen,
         () =>
           new Transaction().add(
             buildSetFreezeInstruction({
@@ -388,7 +398,7 @@ export function VaultControlProvider({
           ),
       );
     },
-    [ownerPublicKey, vaultPreview, runOwnerTxAction],
+    [ownerPublicKey, vaultPreview, runOwnerTxAction, va],
   );
 
   const updateVaultPolicy = useCallback(
@@ -398,7 +408,7 @@ export function VaultControlProvider({
       }
       await runOwnerTxAction(
         "policy",
-        "Spend policy updated on Devnet",
+        va.policyUpdated,
         () =>
           new Transaction().add(
             buildUpdatePolicyInstruction({
@@ -413,7 +423,7 @@ export function VaultControlProvider({
           ),
       );
     },
-    [ownerPublicKey, vaultPreview, runOwnerTxAction],
+    [ownerPublicKey, vaultPreview, runOwnerTxAction, va],
   );
 
   const withdrawToOwner = useCallback(
@@ -423,7 +433,7 @@ export function VaultControlProvider({
       }
       await runOwnerTxAction(
         "withdraw",
-        `Withdrew ${formatTokenUnits(amountRaw, 6, 2)} dUSDC to owner wallet`,
+        va.withdrewToOwner(formatTokenUnits(amountRaw, 6, 2)),
         () => {
           const ownerAta = deriveAssociatedTokenAddress(
             ownerPublicKey,
@@ -449,7 +459,7 @@ export function VaultControlProvider({
         },
       );
     },
-    [ownerPublicKey, vaultPreview, onChainPolicy, runOwnerTxAction],
+    [ownerPublicKey, vaultPreview, onChainPolicy, runOwnerTxAction, va],
   );
 
   const resolveQuarantine = useCallback(
@@ -458,10 +468,10 @@ export function VaultControlProvider({
         return null;
       }
       const label = input.approve
-        ? "Quarantine override approved by owner"
+        ? va.quarantineApproved
         : input.freezeAgentOnReject
-          ? "Quarantine rejected and agent frozen"
-          : "Quarantine request rejected by owner";
+          ? va.quarantineRejectedAndFrozen
+          : va.quarantineRejected;
 
       return runOwnerTxAction("quarantine", label, () => {
         const destinationAta = deriveAssociatedTokenAddress(
@@ -495,7 +505,7 @@ export function VaultControlProvider({
         return tx;
       });
     },
-    [ownerPublicKey, vaultPreview, onChainPolicy, runOwnerTxAction],
+    [ownerPublicKey, vaultPreview, onChainPolicy, runOwnerTxAction, va],
   );
 
   const closeQuarantine = useCallback(
@@ -505,7 +515,7 @@ export function VaultControlProvider({
       }
       return runOwnerTxAction(
         "quarantine",
-        "Quarantine PDA closed and rent SOL reclaimed",
+        va.quarantineClosed,
         () =>
           new Transaction().add(
             buildCloseQuarantineInstruction({
@@ -517,7 +527,7 @@ export function VaultControlProvider({
           ),
       );
     },
-    [ownerPublicKey, vaultPreview, runOwnerTxAction],
+    [ownerPublicKey, vaultPreview, runOwnerTxAction, va],
   );
 
   const remainingDailyRaw = useMemo(

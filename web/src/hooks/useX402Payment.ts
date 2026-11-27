@@ -4,6 +4,7 @@ import { useConnection } from "@solana/wallet-adapter-react";
 import { useCallback, useEffect, useState } from "react";
 import { useOwnerWallet } from "@/hooks/useOwnerWallet";
 import { useVaultControl } from "@/hooks/useVaultControl";
+import { useI18n } from "@/i18n";
 import { formatBlockchainError } from "@/lib/aegis-errors";
 import { getOrCreateAgentSessionKeypair } from "@/lib/browser-signers";
 import {
@@ -24,18 +25,9 @@ export interface UseX402PaymentResult {
   readonly resetPaymentState: () => void;
 }
 
-const PHASE_LABELS: Readonly<Record<X402PaymentPhase, string | null>> = {
-  idle: null,
-  challenging: "Requesting HTTP 402 invoice from /api/x402/alpha-feed…",
-  bootstrapping_sol: "Funding ephemeral agent_signer Devnet SOL gas…",
-  settling_onchain: "Signing execute_x402_payment on Solana Devnet…",
-  verifying_receipt: "Verifying PaymentReceipt PDA against merchant API…",
-  settled: null,
-  error: null,
-};
-
 export function useX402Payment(): UseX402PaymentResult {
   const { connection } = useConnection();
+  const { locale, m } = useI18n();
   const { connected, publicKey: ownerPublicKey, vaultPreview } =
     useOwnerWallet();
   const { onChainPolicy, refreshVaultState } = useVaultControl();
@@ -59,22 +51,20 @@ export function useX402Payment(): UseX402PaymentResult {
 
   const settleAlphaFeed = useCallback(async () => {
     if (!connected || !ownerPublicKey || !vaultPreview || !onChainPolicy) {
-      setPaymentError("Initialize your vault on Solana Devnet first.");
+      setPaymentError(m.payments.errors.initFirst);
       setPhase("error");
       return;
     }
 
     if (onChainPolicy.isFrozen) {
-      setPaymentError("Vault is frozen. Unfreeze the vault before settling.");
+      setPaymentError(m.payments.errors.vaultFrozen);
       setPhase("error");
       return;
     }
 
     const agentKeypair = getOrCreateAgentSessionKeypair();
     if (!onChainPolicy.agentSigner.equals(agentKeypair.publicKey)) {
-      setPaymentError(
-        "Authorized agent signer in policy does not match this browser session key.",
-      );
+      setPaymentError(m.payments.errors.agentMismatch);
       setPhase("error");
       return;
     }
@@ -93,7 +83,7 @@ export function useX402Payment(): UseX402PaymentResult {
       setPhase("settled");
       await refreshVaultState();
     } catch (err: unknown) {
-      setPaymentError(formatBlockchainError(err));
+      setPaymentError(formatBlockchainError(err, locale));
       setPhase("error");
     }
   }, [
@@ -103,6 +93,8 @@ export function useX402Payment(): UseX402PaymentResult {
     onChainPolicy,
     connection,
     refreshVaultState,
+    m.payments.errors,
+    locale,
   ]);
 
   const settling =
@@ -111,10 +103,20 @@ export function useX402Payment(): UseX402PaymentResult {
     phase === "settling_onchain" ||
     phase === "verifying_receipt";
 
+  const phaseLabels: Readonly<Record<X402PaymentPhase, string | null>> = {
+    idle: null,
+    challenging: m.payments.phases.challenging,
+    bootstrapping_sol: m.payments.phases.bootstrappingSol,
+    settling_onchain: m.payments.phases.settlingOnchain,
+    verifying_receipt: m.payments.phases.verifyingReceipt,
+    settled: null,
+    error: null,
+  };
+
   return {
     phase,
     settling,
-    phaseLabel: PHASE_LABELS[phase],
+    phaseLabel: phaseLabels[phase],
     paymentError,
     trace,
     settleAlphaFeed,

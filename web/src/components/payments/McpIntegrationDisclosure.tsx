@@ -4,6 +4,7 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import { useEffect, useState } from "react";
 import { CopyButton } from "@/components/ui/CopyButton";
 import { PUBLIC_APP_CONFIG } from "@/config/env";
+import { useI18n } from "@/i18n";
 
 export interface McpIntegrationDisclosureProps {
   readonly activeVaultPolicy: string;
@@ -14,6 +15,8 @@ export function McpIntegrationDisclosure({
 }: McpIntegrationDisclosureProps) {
   const [open, setOpen] = useState(false);
   const [origin, setOrigin] = useState("http://127.0.0.1:3402");
+  const { m } = useI18n();
+  const mcp = m.payments.mcp;
 
   useEffect(() => {
     if (typeof window !== "undefined" && window.location.origin) {
@@ -70,11 +73,9 @@ export function McpIntegrationDisclosure({
       >
         <div className="min-w-0">
           <div className="text-[13px] font-medium text-zinc-200">
-            Integrate via MCP / SDK
+            {mcp.title}
           </div>
-          <div className="text-[12px] text-zinc-500">
-            Claude Desktop, Cursor stdio server, and @aegis402/mcp TypeScript SDK
-          </div>
+          <div className="text-[12px] text-zinc-500">{mcp.subtitle}</div>
         </div>
         {open ? (
           <ChevronDown
@@ -94,12 +95,12 @@ export function McpIntegrationDisclosure({
           <div className="py-4">
             <div className="flex items-center justify-between gap-3">
               <span className="text-[12px] font-medium text-zinc-300">
-                Claude / Cursor MCP Config
+                {mcp.configHeading}
               </span>
               <CopyButton
                 value={mcpConfigJson}
-                label="Copy JSON"
-                ariaLabel="Copy MCP JSON configuration"
+                label={mcp.copyJson}
+                ariaLabel={mcp.copyJsonAria}
               />
             </div>
             <pre className="mt-2 whitespace-pre-wrap break-words bg-[#08080A] px-3.5 py-3 font-mono text-[12px] leading-relaxed text-zinc-300">
@@ -110,12 +111,12 @@ export function McpIntegrationDisclosure({
           <div className="py-4">
             <div className="flex items-center justify-between gap-3">
               <span className="text-[12px] font-medium text-zinc-300">
-                TypeScript SDK (@aegis402/mcp)
+                {mcp.sdkHeading}
               </span>
               <CopyButton
                 value={sdkSnippet}
-                label="Copy SDK"
-                ariaLabel="Copy TypeScript SDK snippet"
+                label={mcp.copySdk}
+                ariaLabel={mcp.copySdkAria}
               />
             </div>
             <pre className="mt-2 whitespace-pre-wrap break-words bg-[#08080A] px-3.5 py-3 font-mono text-[12px] leading-relaxed text-zinc-300">

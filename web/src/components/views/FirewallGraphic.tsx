@@ -1,7 +1,15 @@
+"use client";
+
+import { useI18n } from "@/i18n";
+
 export function FirewallGraphic() {
+  const { m } = useI18n();
+
   return (
     <div className="w-full max-w-[440px]" aria-hidden="true">
       <svg
+        width="440"
+        height="132"
         viewBox="0 0 440 132"
         fill="none"
         className="h-auto w-full select-none"
@@ -57,7 +65,7 @@ export function FirewallGraphic() {
           fontSize="11"
           fontWeight="500"
         >
-          AI Agent
+          {m.graphic.aiAgent}
         </text>
         <text
           x="52"
@@ -66,7 +74,7 @@ export function FirewallGraphic() {
           fill="#71717A"
           fontSize="9.5"
         >
-          x402 client
+          {m.graphic.x402Client}
         </text>
 
         {/* Center Focal Node: Aegis402 PDA Firewall */}
@@ -102,7 +110,7 @@ export function FirewallGraphic() {
           fill="#A1A1AA"
           fontSize="9.5"
         >
-          Rust PDA check
+          {m.graphic.rustPdaCheck}
         </text>
 
         {/* Node 3: Keyless Vault */}
@@ -123,7 +131,7 @@ export function FirewallGraphic() {
           fontSize="11"
           fontWeight="500"
         >
-          USDC Vault
+          {m.graphic.usdcVault}
         </text>
         <text
           x="388"
@@ -132,7 +140,7 @@ export function FirewallGraphic() {
           fill="#34D399"
           fontSize="9.5"
         >
-          Off-curve
+          {m.graphic.offCurve}
         </text>
 
         {/* Rejected Drain Caption */}
@@ -143,7 +151,7 @@ export function FirewallGraphic() {
           fill="#71717A"
           fontSize="10"
         >
-          Prompt injection ✕ 0 tokens moved
+          {m.graphic.rejectedCaption}
         </text>
       </svg>
     </div>

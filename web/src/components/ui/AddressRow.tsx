@@ -3,6 +3,7 @@
 import { ArrowUpRight } from "lucide-react";
 import { CopyButton } from "@/components/ui/CopyButton";
 import { PUBLIC_APP_CONFIG } from "@/config/env";
+import { useI18n } from "@/i18n";
 import { explorerAddressUrl, shortenAddress } from "@/lib/format";
 
 export interface AddressRowProps {
@@ -18,6 +19,8 @@ export function AddressRow({
   address,
   showFullOnDesktop = false,
 }: AddressRowProps) {
+  const { m } = useI18n();
+
   return (
     <div className="flex flex-col gap-1.5 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
       <div className="min-w-0">
@@ -42,14 +45,14 @@ export function AddressRow({
           )}
         </code>
 
-        <CopyButton value={address} ariaLabel={`Copy ${label} address`} />
+        <CopyButton value={address} ariaLabel={m.common.copyAddressAria(label)} />
 
         <a
           href={explorerAddressUrl(address, PUBLIC_APP_CONFIG.solanaCluster)}
           target="_blank"
           rel="noopener noreferrer"
-          aria-label={`View ${label} on Solana Explorer`}
-          title="View on Solana Explorer"
+          aria-label={m.common.viewAddressExplorerAria(label)}
+          title={m.common.viewOnExplorerTitle}
           className="inline-flex h-7 w-7 items-center justify-center rounded-md text-zinc-500 transition-colors hover:bg-white/[0.06] hover:text-zinc-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/40"
         >
           <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />

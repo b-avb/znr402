@@ -7,6 +7,7 @@ import {
   type WorkspaceSection,
 } from "@/components/layout/AppSidebar";
 import { Button } from "@/components/ui/Button";
+import { LanguageSwitcher } from "@/components/ui/LanguageSwitcher";
 import { AddressesView } from "@/components/views/AddressesView";
 import { OverviewView } from "@/components/views/OverviewView";
 import { PaymentsView } from "@/components/views/PaymentsView";
@@ -15,16 +16,8 @@ import { RedTeamView } from "@/components/views/RedTeamView";
 import { SecurityView } from "@/components/views/SecurityView";
 import { ConnectWalletModal } from "@/components/wallet/ConnectWalletModal";
 import { useOwnerWallet } from "@/hooks/useOwnerWallet";
+import { useI18n } from "@/i18n";
 import { shortenAddress } from "@/lib/format";
-
-const SECTION_LABELS: Record<WorkspaceSection, string> = {
-  overview: "Overview",
-  payments: "Payments",
-  redteam: "Red-Team",
-  policy: "Policy",
-  addresses: "Addresses",
-  security: "Security",
-};
 
 export function ControlPlaneShell() {
   const [activeSection, setActiveSection] =
@@ -32,6 +25,7 @@ export function ControlPlaneShell() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const { connected, address, openConnectModal } = useOwnerWallet();
+  const { m } = useI18n();
 
   return (
     <div className="flex min-h-dvh bg-aegis-canvas text-aegis-primary">
@@ -48,7 +42,7 @@ export function ControlPlaneShell() {
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              aria-label="Open navigation"
+              aria-label={m.shell.openNavigation}
               className="inline-flex h-7 w-7 items-center justify-center rounded-md text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100 md:hidden"
             >
               <Menu className="h-4 w-4" aria-hidden="true" />
@@ -59,22 +53,24 @@ export function ControlPlaneShell() {
               /
             </span>
             <span className="font-medium text-zinc-200">
-              {SECTION_LABELS[activeSection]}
+              {m.sections[activeSection]}
             </span>
           </div>
 
           <div className="flex items-center gap-3">
+            <LanguageSwitcher />
+            <span className="h-3.5 w-px bg-white/[0.08]" aria-hidden="true" />
             {connected && address ? (
               <span className="font-mono text-[12px] text-zinc-400">
                 {shortenAddress(address, 4)}
               </span>
             ) : activeSection !== "overview" ? (
               <Button variant="secondary" size="sm" onClick={openConnectModal}>
-                Connect
+                {m.shell.connect}
               </Button>
             ) : (
               <span className="font-mono text-[12px] text-zinc-600">
-                Devnet
+                {m.shell.devnet}
               </span>
             )}
           </div>

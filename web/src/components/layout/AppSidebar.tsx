@@ -13,8 +13,9 @@ import {
 } from "lucide-react";
 import { AegisLogo } from "@/components/ui/AegisLogo";
 import { PUBLIC_APP_CONFIG } from "@/config/env";
-import { explorerAddressUrl, shortenAddress } from "@/lib/format";
 import { useOwnerWallet } from "@/hooks/useOwnerWallet";
+import { useI18n } from "@/i18n";
+import { explorerAddressUrl, shortenAddress } from "@/lib/format";
 
 export type WorkspaceSection =
   | "overview"
@@ -31,17 +32,16 @@ interface AppSidebarProps {
   readonly onCloseMobile: () => void;
 }
 
-const NAV_ITEMS: ReadonlyArray<{
+const NAV_ICONS: ReadonlyArray<{
   readonly id: WorkspaceSection;
-  readonly label: string;
   readonly icon: typeof Layers;
 }> = [
-  { id: "overview", label: "Overview", icon: Layers },
-  { id: "payments", label: "Payments", icon: Zap },
-  { id: "redteam", label: "Red-Team", icon: ShieldAlert },
-  { id: "policy", label: "Policy", icon: SlidersHorizontal },
-  { id: "addresses", label: "Addresses", icon: KeyRound },
-  { id: "security", label: "Security", icon: ShieldCheck },
+  { id: "overview", icon: Layers },
+  { id: "payments", icon: Zap },
+  { id: "redteam", icon: ShieldAlert },
+  { id: "policy", icon: SlidersHorizontal },
+  { id: "addresses", icon: KeyRound },
+  { id: "security", icon: ShieldCheck },
 ];
 
 function SidebarContent({
@@ -57,6 +57,7 @@ function SidebarContent({
 }) {
   const { connected, address, providerLabel, disconnectAll } =
     useOwnerWallet();
+  const { m } = useI18n();
 
   const shortProvider = providerLabel.split("·")[0]?.trim() ?? providerLabel;
 
@@ -74,7 +75,7 @@ function SidebarContent({
           <button
             type="button"
             onClick={onCloseMobile}
-            aria-label="Close navigation"
+            aria-label={m.shell.closeNavigation}
             className="inline-flex h-7 w-7 items-center justify-center rounded-md text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100"
           >
             <X className="h-4 w-4" aria-hidden="true" />
@@ -82,8 +83,11 @@ function SidebarContent({
         ) : null}
       </div>
 
-      <nav aria-label="Primary" className="flex-1 space-y-0.5 px-2.5 pt-2">
-        {NAV_ITEMS.map((item) => {
+      <nav
+        aria-label={m.shell.primaryNavigation}
+        className="flex-1 space-y-0.5 px-2.5 pt-2"
+      >
+        {NAV_ICONS.map((item) => {
           const Icon = item.icon;
           const isActive = activeSection === item.id;
           return (
@@ -110,7 +114,7 @@ function SidebarContent({
                 ].join(" ")}
                 aria-hidden="true"
               />
-              <span>{item.label}</span>
+              <span>{m.sections[item.id]}</span>
             </button>
           );
         })}
@@ -131,7 +135,7 @@ function SidebarContent({
               className="h-1.5 w-1.5 rounded-full bg-emerald-400"
               aria-hidden="true"
             />
-            <span>Solana Devnet</span>
+            <span>{m.shell.solanaDevnet}</span>
           </span>
           <ArrowUpRight
             className="h-3 w-3 opacity-60 transition-opacity group-hover:opacity-100"
@@ -155,15 +159,17 @@ function SidebarContent({
               onClick={() => {
                 void disconnectAll();
               }}
-              aria-label="Disconnect owner wallet"
-              title="Disconnect wallet"
+              aria-label={m.shell.disconnectOwnerAria}
+              title={m.shell.disconnectWalletTitle}
               className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-zinc-500 transition-colors hover:bg-white/[0.06] hover:text-zinc-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/40"
             >
               <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           </div>
         ) : (
-          <div className="text-[12px] text-zinc-600">Owner not connected</div>
+          <div className="text-[12px] text-zinc-600">
+            {m.shell.ownerNotConnected}
+          </div>
         )}
       </div>
     </div>

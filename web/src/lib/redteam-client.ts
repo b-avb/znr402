@@ -393,6 +393,7 @@ export async function triggerVoiceAlertClient(input: {
   amountFormatted: string;
   proposedRecipient: string;
   errorCode?: string;
+  locale?: "en" | "es" | "pt";
 }): Promise<VoiceAlertResponse | null> {
   try {
     const res = await fetch("/api/alerts/voice", {
@@ -403,20 +404,24 @@ export async function triggerVoiceAlertClient(input: {
         amountFormatted: input.amountFormatted,
         recipientShort: shortenAddress(input.proposedRecipient, 4),
         errorCode: input.errorCode,
+        locale: input.locale,
       }),
     });
     if (!res.ok) {
       return null;
     }
     const payload = (await res.json()) as VoiceAlertResponse;
-    playVoicePayloadInBrowser(payload);
+    playVoicePayloadInBrowser(payload, input.locale);
     return payload;
   } catch {
     return null;
   }
 }
 
-export function playVoicePayloadInBrowser(payload: VoiceAlertResponse): void {
+export function playVoicePayloadInBrowser(
+  payload: VoiceAlertResponse,
+  overrideLocale?: "en" | "es" | "pt",
+): void {
   if (typeof window === "undefined") {
     return;
   }
@@ -429,6 +434,13 @@ export function playVoicePayloadInBrowser(payload: VoiceAlertResponse): void {
     if ("speechSynthesis" in window && typeof SpeechSynthesisUtterance !== "undefined") {
       window.speechSynthesis.cancel();
       const utterance = new SpeechSynthesisUtterance(payload.spokenText);
+      const effectiveLocale = overrideLocale ?? payload.locale ?? "en";
+      utterance.lang =
+        effectiveLocale === "es"
+          ? "es-ES"
+          : effectiveLocale === "pt"
+            ? "pt-BR"
+            : "en-US";
       utterance.rate = 1.03;
       window.speechSynthesis.speak(utterance);
     }

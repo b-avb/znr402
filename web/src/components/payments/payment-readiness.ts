@@ -1,3 +1,4 @@
+import { DEFAULT_LOCALE, getMessages, type Locale } from "@/i18n";
 import type { DecodedVaultPolicy } from "@/lib/vault-codec";
 
 export const REQUIRED_INVOICE_RAW = 2_000_000n;
@@ -23,6 +24,7 @@ export function resolvePaymentReadiness(input: {
   readonly vaultDusdcFormatted: string;
   readonly remainingDailyRaw: bigint | null;
   readonly sessionAgentAddress: string;
+  readonly locale?: Locale;
 }): PaymentReadinessState {
   const {
     isVaultInitialized,
@@ -32,15 +34,16 @@ export function resolvePaymentReadiness(input: {
     vaultDusdcFormatted,
     remainingDailyRaw,
     sessionAgentAddress,
+    locale = DEFAULT_LOCALE,
   } = input;
+
+  const r = getMessages(locale).payments.readiness;
 
   if (!isVaultInitialized) {
     return {
       blocker: "uninitialized",
       statusDotClass: "bg-zinc-500",
-      statusText: vaultLoading
-        ? "Checking Devnet vault…"
-        : "Vault not deployed on Devnet",
+      statusText: vaultLoading ? r.checking : r.uninitialized,
     };
   }
 
@@ -48,7 +51,7 @@ export function resolvePaymentReadiness(input: {
     return {
       blocker: "frozen",
       statusDotClass: "bg-rose-400",
-      statusText: "Vault frozen · Agent transfers blocked",
+      statusText: r.frozen,
     };
   }
 
@@ -56,7 +59,7 @@ export function resolvePaymentReadiness(input: {
     return {
       blocker: "insufficient-funds",
       statusDotClass: "bg-amber-400",
-      statusText: `Insufficient balance · ${vaultDusdcFormatted} dUSDC available`,
+      statusText: r.insufficientFunds(vaultDusdcFormatted),
     };
   }
 
@@ -69,7 +72,7 @@ export function resolvePaymentReadiness(input: {
     return {
       blocker: "policy-mismatch",
       statusDotClass: "bg-amber-400",
-      statusText: "Agent signer differs from browser session key",
+      statusText: r.agentMismatch,
     };
   }
 
@@ -82,13 +85,13 @@ export function resolvePaymentReadiness(input: {
     return {
       blocker: "policy-mismatch",
       statusDotClass: "bg-amber-400",
-      statusText: "Policy cap below 2.00 dUSDC invoice",
+      statusText: r.policyCapBelow,
     };
   }
 
   return {
     blocker: "ready",
     statusDotClass: "bg-emerald-400",
-    statusText: "Ready · /api/x402/alpha-feed",
+    statusText: r.ready,
   };
 }

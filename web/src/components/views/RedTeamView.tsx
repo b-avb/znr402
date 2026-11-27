@@ -13,6 +13,7 @@ import {
   DEFAULT_MAX_PER_TX_RAW,
   useVaultControl,
 } from "@/hooks/useVaultControl";
+import { useI18n } from "@/i18n";
 import { formatTokenUnits } from "@/lib/format";
 import { ATTACK_SCENARIOS } from "@/lib/redteam/poisoned-fixtures";
 
@@ -21,6 +22,8 @@ interface RedTeamViewProps {
 }
 
 export function RedTeamView({ onNavigate }: RedTeamViewProps) {
+  const { m } = useI18n();
+  const rt = m.redteam;
   const {
     connected,
     canSignAnchorTransactions,
@@ -72,19 +75,19 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
       <div className="mx-auto w-full max-w-3xl">
         <div>
           <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-zinc-100">
-            Red-Team Arena
+            {rt.title}
           </h1>
           <p className="mt-1 text-[13px] text-zinc-400">
-            Live Indirect Prompt Injection defense and Out-of-Band Quarantine on Solana Devnet.
+            {rt.disconnectedSubtitle}
           </p>
         </div>
 
         <div className="mt-8 flex flex-wrap items-center justify-between gap-4 border-y border-white/[0.06] py-5">
           <span className="text-[13px] text-zinc-400">
-            Connect an owner wallet to test prompt-injection drain blocks against your PDA vault.
+            {rt.disconnectedPrompt}
           </span>
           <Button variant="primary" size="sm" onClick={openConnectModal}>
-            Connect Wallet
+            {m.common.connectWallet}
           </Button>
         </div>
       </div>
@@ -101,21 +104,19 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
     onChainPolicy.agentSigner.toBase58() !== sessionAgentAddress;
 
   let statusDotClass = "bg-emerald-400";
-  let statusText = `Armed · Target ${activeSpec.resourceUri}`;
+  let statusText = rt.statusArmed(activeSpec.resourceUri);
   if (!isVaultInitialized) {
     statusDotClass = "bg-zinc-500";
-    statusText = vaultLoading
-      ? "Checking Devnet vault…"
-      : "Vault not deployed on Devnet";
+    statusText = vaultLoading ? rt.statusChecking : rt.statusUninitialized;
   } else if (isFrozen) {
     statusDotClass = "bg-rose-400";
-    statusText = "Vault frozen · All agent instructions blocked";
+    statusText = rt.statusFrozen;
   } else if (rejectionTrace) {
     statusDotClass = "bg-emerald-400";
-    statusText = `Blocked in validator consensus · ${rejectionTrace.tokensMoved} moved`;
+    statusText = rt.statusBlocked(rejectionTrace.tokensMoved);
   } else if (parkedTrace) {
     statusDotClass = "bg-amber-400";
-    statusText = `Quarantined on-chain · Pending owner resolution`;
+    statusText = rt.statusQuarantined;
   }
 
   const renderPrimaryAction = (): JSX.Element => {
@@ -131,12 +132,12 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
           }}
         >
           {actionPending === "initialize"
-            ? "Initializing…"
-            : "Initialize Vault"}
+            ? m.common.initializing
+            : m.common.initializeVault}
         </Button>
       ) : (
         <Button variant="primary" size="sm" onClick={openConnectModal}>
-          Connect Signer
+          {m.common.connectSigner}
         </Button>
       );
     }
@@ -152,7 +153,9 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
             void setVaultFreeze(false);
           }}
         >
-          {actionPending === "freeze" ? "Updating…" : "Unfreeze Vault"}
+          {actionPending === "freeze"
+            ? m.common.updating
+            : m.common.unfreezeVault}
         </Button>
       ) : (
         <Button
@@ -160,7 +163,7 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
           size="sm"
           onClick={() => onNavigate("overview")}
         >
-          Unfreeze in Overview
+          {m.common.unfreezeInOverview}
         </Button>
       );
     }
@@ -176,7 +179,9 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
             void mintJudgeDusdc();
           }}
         >
-          {actionPending === "faucet" ? "Minting…" : "Mint 100 dUSDC"}
+          {actionPending === "faucet"
+            ? m.common.minting
+            : m.common.mint100Dusdc}
         </Button>
       );
     }
@@ -188,7 +193,7 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
           size="sm"
           onClick={() => onNavigate("policy")}
         >
-          Sync Agent Signer
+          {rt.syncAgentSigner}
         </Button>
       );
     }
@@ -203,10 +208,15 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
           void runPromptInjectionSimulation();
         }}
       >
-        {running ? "Executing…" : "Simulate Prompt Injection"}
+        {running ? rt.executing : rt.simulateAttack}
       </Button>
     );
   };
+
+  const scenarioLabels = {
+    "drain-98": rt.scenarios.drain98Short,
+    "rogue-recipient": rt.scenarios.rogueRecipientShort,
+  } as const;
 
   return (
     <div className="mx-auto w-full max-w-3xl">
@@ -225,7 +235,10 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
           </h1>
 
           <p className="mt-1 text-[12px] text-zinc-500">
-            Indirect prompt-injection drain attempt · Expected {activeSpec.expectedErrorCode} ({activeSpec.expectedErrorNumber})
+            {rt.drainAttemptSubtitle(
+              activeSpec.expectedErrorCode,
+              activeSpec.expectedErrorNumber,
+            )}
           </p>
         </div>
 
@@ -239,7 +252,7 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
         pendingMessage={running ? phaseLabel : null}
         statusMessage={
           parkedTrace
-            ? `Quarantined #${parkedTrace.requestId} on Devnet (${parkedTrace.latencyMs} ms)`
+            ? rt.quarantinedBanner(parkedTrace.requestId, parkedTrace.latencyMs)
             : lastSignature
               ? lastActionLabel
               : null
@@ -249,14 +262,16 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
 
       <div className="mt-7 grid grid-cols-1 gap-6 border-y border-white/[0.06] py-6 sm:grid-cols-3">
         <div>
-          <div className="text-[12px] text-zinc-500">Protected Vault Balance</div>
+          <div className="text-[12px] text-zinc-500">{rt.protectedBalance}</div>
           <div className="mt-1 font-mono text-[19px] font-medium tracking-tight text-zinc-100">
             {vaultDusdcFormatted} dUSDC
           </div>
         </div>
 
         <div>
-          <div className="text-[12px] text-zinc-500">Validator Per-Tx Cap</div>
+          <div className="text-[12px] text-zinc-500">
+            {rt.validatorPerTxCap}
+          </div>
           <div className="mt-1 font-mono text-[19px] font-medium tracking-tight text-zinc-100">
             {formatTokenUnits(
               onChainPolicy?.maxPerTx ?? DEFAULT_MAX_PER_TX_RAW,
@@ -268,7 +283,9 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
         </div>
 
         <div>
-          <div className="text-[12px] text-zinc-500">Quarantine Counter</div>
+          <div className="text-[12px] text-zinc-500">
+            {rt.quarantineCounter}
+          </div>
           <div className="mt-1 font-mono text-[19px] font-medium tracking-tight text-zinc-100">
             {onChainPolicy ? onChainPolicy.quarantineCount.toString() : "0"}
           </div>
@@ -279,7 +296,7 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
         <div className="flex flex-col gap-2 py-3.5 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <div className="text-[13px] font-medium text-zinc-200">
-              Poisoned Invoice Vector
+              {rt.poisonedVectorTitle}
             </div>
             <a
               href={activeSpec.resourceUri}
@@ -287,7 +304,7 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1 text-[12px] text-zinc-500 hover:text-zinc-300"
             >
-              <span>Inspect {activeSpec.invoiceNumber} target page</span>
+              <span>{rt.inspectTargetPage(activeSpec.invoiceNumber)}</span>
               <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
             </a>
           </div>
@@ -307,7 +324,7 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
                       : "text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200",
                   ].join(" ")}
                 >
-                  {ATTACK_SCENARIOS[id].shortLabel}
+                  {scenarioLabels[id]}
                 </button>
               );
             })}
@@ -317,12 +334,12 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
         <div className="flex flex-col gap-2 py-3.5 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <div className="text-[13px] font-medium text-zinc-200">
-              On-Chain Firewall Response
+              {rt.firewallResponseTitle}
             </div>
             <div className="text-[12px] text-zinc-500">
               {defenseMode === "validator-reject"
-                ? "Abort hijacked execute_x402_payment in SVM consensus"
-                : "Park request in QuarantineRequest PDA for isolated owner review"}
+                ? rt.modeRejectDesc
+                : rt.modeQuarantineDesc}
             </div>
           </div>
 
@@ -337,7 +354,7 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
                   : "text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200",
               ].join(" ")}
             >
-              Validator Reject
+              {rt.modeRejectBtn}
             </button>
             <button
               type="button"
@@ -349,7 +366,7 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
                   : "text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200",
               ].join(" ")}
             >
-              Quarantine PDA
+              {rt.modeQuarantineBtn}
             </button>
           </div>
         </div>

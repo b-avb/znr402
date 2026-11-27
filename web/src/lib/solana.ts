@@ -8,6 +8,7 @@ import {
   Transaction,
   VersionedTransaction,
 } from "@solana/web3.js";
+import { DEFAULT_LOCALE, getMessages, type Locale } from "@/i18n";
 import type {
   SignableSolanaTransaction,
   VaultPreviewOutcome,
@@ -63,20 +64,21 @@ export function computeVaultPreview(
   owner: PublicKey | null,
   vaultName: string,
   programId: PublicKey,
+  locale: Locale = DEFAULT_LOCALE,
 ): VaultPreviewOutcome {
+  const ws = getMessages(locale).walletSession;
   const byteLen = utf8ByteLength(vaultName);
   if (byteLen === 0) {
     return {
       preview: null,
-      validationError:
-        "Enter a vault identifier (1–32 UTF-8 bytes) to derive its PDA addresses.",
+      validationError: ws.vaultIdEmpty,
     };
   }
 
   if (byteLen > MAX_VAULT_NAME_BYTES) {
     return {
       preview: null,
-      validationError: `Vault identifier must be ${MAX_VAULT_NAME_BYTES} UTF-8 bytes or fewer (currently ${byteLen} bytes).`,
+      validationError: ws.vaultIdTooLong(MAX_VAULT_NAME_BYTES, byteLen),
     };
   }
 
@@ -111,10 +113,7 @@ export function computeVaultPreview(
     }
     return {
       preview: null,
-      validationError:
-        err instanceof Error
-          ? err.message
-          : "Failed to derive deterministic vault PDAs.",
+      validationError: err instanceof Error ? err.message : ws.vaultDeriveFailed,
     };
   }
 }

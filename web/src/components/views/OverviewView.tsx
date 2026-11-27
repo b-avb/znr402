@@ -14,6 +14,7 @@ import {
   DEFAULT_MAX_PER_TX_RAW,
   useVaultControl,
 } from "@/hooks/useVaultControl";
+import { useI18n } from "@/i18n";
 import { formatTokenUnits, utf8ByteLength } from "@/lib/format";
 
 interface OverviewViewProps {
@@ -21,6 +22,7 @@ interface OverviewViewProps {
 }
 
 export function OverviewView({ onNavigate }: OverviewViewProps) {
+  const { m } = useI18n();
   const {
     connected,
     connecting,
@@ -77,9 +79,9 @@ export function OverviewView({ onNavigate }: OverviewViewProps) {
     solBalanceFormatted !== null
       ? `${solBalanceFormatted} SOL`
       : balanceLoading
-        ? "Syncing…"
+        ? m.common.syncing
         : balanceError
-          ? "Balance unavailable"
+          ? m.overview.balanceUnavailable
           : "0.0000 SOL";
 
   return (
@@ -101,18 +103,18 @@ export function OverviewView({ onNavigate }: OverviewViewProps) {
             <span>
               {!isVaultInitialized
                 ? vaultLoading
-                  ? "Checking Devnet vault…"
-                  : "Not deployed on Devnet"
+                  ? m.overview.checkingVault
+                  : m.overview.notDeployed
                 : onChainPolicy?.isFrozen
-                  ? "Frozen · Agent transfers blocked"
-                  : "Active · Off-curve PDA custody"}
+                  ? m.overview.statusFrozen
+                  : m.overview.statusActive}
             </span>
           </div>
 
           <h1 className="mt-1.5 font-mono text-[28px] font-semibold tracking-[-0.03em] text-zinc-100">
             {isVaultInitialized
               ? `${vaultDusdcFormatted} dUSDC`
-              : vaultName.trim() || "Agent Vault"}
+              : vaultName.trim() || m.overview.defaultVaultTitle}
           </h1>
         </div>
 
@@ -121,11 +123,11 @@ export function OverviewView({ onNavigate }: OverviewViewProps) {
             <>
               {isPollarConfigured || isPollarAuthenticated ? (
                 <Button variant="secondary" size="sm" onClick={openPollarRamp}>
-                  Fund Wallet
+                  {m.overview.fundWallet}
                 </Button>
               ) : null}
               <Button variant="primary" size="sm" onClick={openConnectModal}>
-                Connect Signer
+                {m.common.connectSigner}
               </Button>
             </>
           ) : !isVaultInitialized ? (
@@ -140,11 +142,11 @@ export function OverviewView({ onNavigate }: OverviewViewProps) {
                 }}
               >
                 {actionPending === "initialize"
-                  ? "Initializing…"
-                  : "Initialize Vault"}
+                  ? m.common.initializing
+                  : m.common.initializeVault}
               </Button>
               <Button variant="ghost" size="sm" onClick={openConnectModal}>
-                Switch Wallet
+                {m.common.switchWallet}
               </Button>
             </>
           ) : (
@@ -160,7 +162,9 @@ export function OverviewView({ onNavigate }: OverviewViewProps) {
                   void mintJudgeDusdc();
                 }}
               >
-                {actionPending === "faucet" ? "Minting…" : "Mint 100 dUSDC"}
+                {actionPending === "faucet"
+                  ? m.common.minting
+                  : m.common.mint100Dusdc}
               </Button>
 
               <Button
@@ -173,14 +177,14 @@ export function OverviewView({ onNavigate }: OverviewViewProps) {
                 }}
               >
                 {actionPending === "freeze"
-                  ? "Updating…"
+                  ? m.common.updating
                   : onChainPolicy?.isFrozen
-                    ? "Unfreeze"
-                    : "Freeze Vault"}
+                    ? m.common.unfreeze
+                    : m.common.freezeVault}
               </Button>
 
               <Button variant="ghost" size="sm" onClick={openConnectModal}>
-                Switch Wallet
+                {m.common.switchWallet}
               </Button>
             </>
           )}
@@ -195,7 +199,7 @@ export function OverviewView({ onNavigate }: OverviewViewProps) {
 
       <div className="mt-7 grid grid-cols-1 gap-6 border-y border-white/[0.06] py-6 sm:grid-cols-3">
         <div>
-          <div className="text-[12px] text-zinc-500">Per-Transaction Cap</div>
+          <div className="text-[12px] text-zinc-500">{m.overview.perTxCap}</div>
           <div className="mt-1 font-mono text-[19px] font-medium tracking-tight text-zinc-100">
             {formatTokenUnits(
               onChainPolicy?.maxPerTx ?? DEFAULT_MAX_PER_TX_RAW,
@@ -208,7 +212,9 @@ export function OverviewView({ onNavigate }: OverviewViewProps) {
 
         <div>
           <div className="text-[12px] text-zinc-500">
-            {isVaultInitialized ? "24h Remaining Budget" : "Default 24h Cap"}
+            {isVaultInitialized
+              ? m.overview.remaining24hBudget
+              : m.overview.default24hCap}
           </div>
           <div className="mt-1 font-mono text-[19px] font-medium tracking-tight text-zinc-100">
             {isVaultInitialized && onChainPolicy
@@ -220,13 +226,13 @@ export function OverviewView({ onNavigate }: OverviewViewProps) {
 
         <div>
           <div className="flex items-center gap-2 text-[12px] text-zinc-500">
-            <span>Owner Fee Balance</span>
+            <span>{m.overview.ownerFeeBalance}</span>
             <button
               type="button"
               onClick={() => {
                 void refreshVaultState();
               }}
-              aria-label="Refresh Devnet balances"
+              aria-label={m.overview.refreshBalancesAria}
               className="inline-flex h-5 w-5 items-center justify-center rounded text-zinc-500 hover:text-zinc-200"
             >
               <RefreshCw
@@ -251,10 +257,10 @@ export function OverviewView({ onNavigate }: OverviewViewProps) {
               htmlFor="vault-id-input"
               className="text-[13px] font-medium text-zinc-200"
             >
-              Vault Identifier
+              {m.overview.vaultIdentifier}
             </label>
             <div className="text-[12px] text-zinc-500">
-              {byteCount} / 32 bytes · isOnCurve: false
+              {m.overview.vaultBytesMeta(byteCount)}
             </div>
           </div>
 
@@ -289,8 +295,8 @@ export function OverviewView({ onNavigate }: OverviewViewProps) {
 
         {vaultPreview ? (
           <AddressRow
-            label="Vault Custody Authority"
-            meta="Keyless SPL authority · Off-curve PDA"
+            label={m.overview.vaultCustodyAuthority}
+            meta={m.overview.vaultCustodyMeta}
             address={vaultPreview.vaultAuthority}
             showFullOnDesktop
           />
@@ -298,8 +304,8 @@ export function OverviewView({ onNavigate }: OverviewViewProps) {
 
         {onChainPolicy?.agentSigner.toBase58() || sessionAgentAddress ? (
           <AddressRow
-            label="Authorized Agent Signer"
-            meta="Bounded x402 session key"
+            label={m.overview.authorizedAgentSigner}
+            meta={m.overview.authorizedAgentMeta}
             address={
               onChainPolicy?.agentSigner.toBase58() ?? sessionAgentAddress
             }
@@ -313,7 +319,7 @@ export function OverviewView({ onNavigate }: OverviewViewProps) {
             onClick={() => onNavigate("policy")}
             className="inline-flex items-center gap-1.5 text-[13px] text-zinc-400 transition-colors hover:text-zinc-100"
           >
-            <span>Configure spend policy</span>
+            <span>{m.overview.configureSpendPolicy}</span>
             <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
 
@@ -322,7 +328,7 @@ export function OverviewView({ onNavigate }: OverviewViewProps) {
             onClick={() => onNavigate("addresses")}
             className="inline-flex items-center gap-1.5 text-[13px] text-zinc-400 transition-colors hover:text-zinc-100"
           >
-            <span>View all derived PDA addresses</span>
+            <span>{m.overview.viewAllPdaAddresses}</span>
             <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         </div>

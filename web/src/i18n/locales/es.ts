@@ -1,0 +1,439 @@
+import type { Messages } from "./en";
+
+export const esMessages: Messages = {
+  meta: {
+    title: "Aegis402 — Firewall On-Chain para Agentes de IA Autónomos",
+    description:
+      "Bóvedas PDA sin clave en Solana y límites de pago HTTP 402 que detienen vaciados por inyección de prompt en el consenso.",
+  },
+  sections: {
+    overview: "Resumen",
+    payments: "Pagos",
+    redteam: "Red-Team",
+    policy: "Políticas",
+    addresses: "Direcciones",
+    security: "Seguridad",
+  },
+  shell: {
+    openNavigation: "Abrir navegación",
+    closeNavigation: "Cerrar navegación",
+    primaryNavigation: "Principal",
+    connect: "Conectar",
+    devnet: "Devnet",
+    solanaDevnet: "Solana Devnet",
+    disconnectOwnerAria: "Desconectar billetera propietaria",
+    disconnectWalletTitle: "Desconectar billetera",
+    ownerNotConnected: "Propietario no conectado",
+    languageGroupAria: "Idioma de la interfaz",
+  },
+  common: {
+    copy: "Copiar",
+    copied: "Copiado",
+    copyAddressAria: (label) => `Copiar dirección de ${label}`,
+    viewAddressExplorerAria: (label) => `Ver ${label} en Solana Explorer`,
+    viewOnExplorerTitle: "Ver en Solana Explorer",
+    syncing: "Sincronizando…",
+    initializing: "Inicializando…",
+    initializeVault: "Inicializar Bóveda",
+    connectSigner: "Conectar Firmante",
+    connectWallet: "Conectar Billetera",
+    switchWallet: "Cambiar Billetera",
+    minting: "Acuñando…",
+    mint100Dusdc: "Acuñar 100 dUSDC",
+    updating: "Actualizando…",
+    unfreezeVault: "Descongelar Bóveda",
+    unfreeze: "Descongelar",
+    freezeVault: "Congelar Bóveda",
+    unfreezeInOverview: "Descongelar en Resumen",
+  },
+  graphic: {
+    aiAgent: "Agente IA",
+    x402Client: "cliente x402",
+    rustPdaCheck: "Filtro PDA Rust",
+    usdcVault: "Bóveda USDC",
+    offCurve: "Off-curve",
+    rejectedCaption: "Inyección de prompt ✕ 0 tokens movidos",
+  },
+  onboarding: {
+    heading: "Firewall on-chain para billeteras de agentes IA",
+    subtitle:
+      "Custodia PDA sin clave privada en Solana con límites aplicados por validadores.",
+    storageDegraded: "Modo de sesión en memoria activo para esta pestaña.",
+    connecting: "Conectando…",
+    connectOwnerWallet: "Conectar Billetera Propietaria",
+    providersCaption: "Pollar · Phantom · Solflare · Sandbox",
+  },
+  walletModal: {
+    title: "Conectar Billetera Propietaria",
+    closeAria: "Cerrar diálogo de conexión de billetera",
+    storageDegraded:
+      "Sesión restringida a memoria temporal para esta pestaña.",
+    cancelledOrRejected:
+      "La conexión con la billetera fue cancelada o rechazada.",
+    extensionNotInstalled: (name) =>
+      `La extensión de navegador ${name} no está instalada.`,
+    installExtension: "Instalar extensión de navegador",
+    continueWithPollar: "Continuar con Pollar",
+    pollarReadySubtitle: "Correo, social o passkey",
+    pollarPreparingSubtitle: "Preparando sesión…",
+    stateInstalled: "Instalada",
+    stateWebApp: "Web / App",
+    stateInstall: "Instalar",
+    sandboxTitle: "Firmante Sandbox Devnet",
+    sandboxSubtitle: "Par de claves instantáneo · Sin extensión",
+    footerNote:
+      "No custodial · Las claves del propietario nunca entran al agente",
+  },
+  walletSession: {
+    disconnected: "Desconectado",
+    solanaWalletFallback: "Billetera Solana",
+    browserSigner: (name) => `${name} · Firmante Web`,
+    pollarExternal: "Pollar SIWS · Firmante Externo",
+    pollarEmbedded: "Pollar · Correo / Passkey",
+    sandboxOwner: "Sandbox · Propietario Efímero",
+    rpcUnreachable: "No fue posible conectar con el RPC de Solana Devnet.",
+    signingErrEmbedded:
+      "Tu sesión de Pollar por correo/passkey está activa para inspección y fondeo. Cambia a Phantom, Solflare o Firmante Sandbox Devnet para firmar políticas on-chain.",
+    signingErrNone:
+      "No hay billetera propietaria conectada. Conecta primero mediante Pollar, una billetera Solana o el Firmante Sandbox Devnet.",
+    vaultIdEmpty:
+      "Ingresa un identificador de bóveda (1–32 bytes UTF-8) para derivar sus cuentas PDA.",
+    vaultIdTooLong: (max, current) =>
+      `El identificador de bóveda debe tener máximo ${max} bytes UTF-8 (actualmente ${current} bytes).`,
+    vaultDeriveFailed: "Error al derivar las cuentas PDA determinísticas.",
+  },
+  overview: {
+    checkingVault: "Verificando bóveda en Devnet…",
+    notDeployed: "No desplegada en Devnet",
+    statusFrozen: "Congelada · Transferencias del agente bloqueadas",
+    statusActive: "Activa · Custodia PDA off-curve",
+    defaultVaultTitle: "Bóveda del Agente",
+    balanceUnavailable: "Saldo no disponible",
+    fundWallet: "Fondear Billetera",
+    perTxCap: "Límite por Transacción",
+    remaining24hBudget: "Presupuesto Restante 24h",
+    default24hCap: "Tope Diario Base (24h)",
+    ownerFeeBalance: "Saldo de Gas del Propietario",
+    refreshBalancesAria: "Actualizar saldos de Devnet",
+    vaultIdentifier: "Identificador de Bóveda",
+    vaultBytesMeta: (byteCount) => `${byteCount} / 32 bytes · isOnCurve: false`,
+    vaultCustodyAuthority: "Autoridad de Custodia de Bóveda",
+    vaultCustodyMeta: "Autoridad SPL sin clave · PDA off-curve",
+    authorizedAgentSigner: "Firmante de Agente Autorizado",
+    authorizedAgentMeta: "Clave de sesión x402 acotada",
+    configureSpendPolicy: "Configurar políticas de gasto",
+    viewAllPdaAddresses: "Ver todas las direcciones PDA derivadas",
+  },
+  withdraw: {
+    label: "Retirar al Propietario",
+    ownerBalanceMeta: (amount) =>
+      `Saldo en billetera propietaria: ${amount} dUSDC`,
+    max: "Máx",
+    action: "Retirar",
+    errInvalidAmount: "Ingresa un monto válido de dUSDC mayor a cero.",
+    errExceedsBalance: "El monto supera el saldo actual de dUSDC en la bóveda.",
+  },
+  vaultActions: {
+    errConnectAndValidId:
+      "Conecta una billetera propietaria e ingresa un ID de bóveda válido.",
+    errDusdcUnavailable:
+      "El mint dUSDC en Devnet no está disponible. Verifica la conexión RPC e inténtalo de nuevo.",
+    errConnectFirst: "Conecta primero una billetera propietaria.",
+    vaultInitialized: "Bóveda inicializada en Devnet",
+    minted100Dusdc: "100.00 dUSDC acuñados en la bóveda",
+    vaultFrozen: "Bóveda congelada en Devnet",
+    vaultUnfrozen: "Bóveda descongelada en Devnet",
+    policyUpdated: "Política de gasto actualizada en Devnet",
+    withdrewToOwner: (amount) =>
+      `Retirados ${amount} dUSDC a la billetera propietaria`,
+    quarantineApproved: "Excepción de cuarentena aprobada por el propietario",
+    quarantineRejectedAndFrozen: "Cuarentena rechazada y agente congelado",
+    quarantineRejected: "Solicitud en cuarentena rechazada por el propietario",
+    quarantineClosed: "PDA de cuarentena cerrada y renta SOL recuperada",
+  },
+  payments: {
+    title: "Pagos x402",
+    disconnectedSubtitle:
+      "Liquidación autónoma de facturas HTTP 402 mediante tu PDA off-curve en Solana.",
+    disconnectedPrompt:
+      "Conecta una billetera propietaria para verificar la bóveda y liquidar una factura x402.",
+    feedSubtitle:
+      "Feed institucional protegido · Liquidación autónoma con agent_signer",
+    configurePolicy: "Configurar Política",
+    settling: "Liquidando…",
+    payNewInvoice: "Pagar Nueva Factura 402",
+    pay2Dusdc: "Pagar 2.00 dUSDC",
+    settledStatus: (amount, latencyMs) =>
+      `Liquidados ${amount} en Devnet (${latencyMs} ms)`,
+    vaultBalance: "Saldo en Bóveda",
+    remaining24hBudget: "Presupuesto Restante 24h",
+    agentSessionSigner: "Firmante de Sesión del Agente",
+    readiness: {
+      checking: "Verificando bóveda en Devnet…",
+      uninitialized: "Bóveda no desplegada en Devnet",
+      frozen: "Bóveda congelada · Transferencias bloqueadas",
+      insufficientFunds: (available) =>
+        `Saldo insuficiente · ${available} dUSDC disponibles`,
+      agentMismatch: "El firmante del agente difiere de la clave de sesión web",
+      policyCapBelow: "El límite de política es menor a la factura de 2.00 dUSDC",
+      ready: "Lista · /api/x402/alpha-feed",
+    },
+    phases: {
+      challenging: "Solicitando factura HTTP 402 a /api/x402/alpha-feed…",
+      bootstrappingSol: "Fondeando gas SOL efímero para agent_signer en Devnet…",
+      settlingOnchain: "Firmando execute_x402_payment en Solana Devnet…",
+      verifyingReceipt:
+        "Verificando PaymentReceipt PDA ante la API del comercio…",
+    },
+    errors: {
+      initFirst: "Inicializa primero tu bóveda en Solana Devnet.",
+      vaultFrozen: "La bóveda está congelada. Descongélala antes de liquidar.",
+      agentMismatch:
+        "El firmante autorizado en la política no coincide con la clave de sesión de este navegador.",
+    },
+    trace: {
+      handshakeTitle: "Handshake HTTP 402",
+      handshakeMeta: "Desafío, recibo on-chain y reintento verificado",
+      handshakeStatus: (latencyMs) => `402 a 200 OK · ${latencyMs} ms`,
+      settlementTxTitle: "Tx de Liquidación en Solana",
+      settlementTxMeta: "execute_x402_payment confirmada en Solana Devnet",
+      copyTxAria: "Copiar firma de transacción de Solana",
+      viewTxExplorerAria: "Ver transacción de liquidación en Explorer",
+      receiptPdaLabel: "PaymentReceipt PDA",
+      receiptPdaMeta: "Prueba criptográfica x402 inmutable on-chain",
+      invoiceHashTitle: "Hash de Factura",
+      invoiceHashMeta: "Desafío criptográfico de 32 bytes emitido por servidor",
+      copyInvoiceHashAria: "Copiar hash de factura",
+      unlockedFeedTitle: "Feed de Inteligencia Desbloqueado",
+      unlockedFeedMeta: "Verificado contra PaymentReceipt PDA en Solana Devnet",
+    },
+    mcp: {
+      title: "Integrar vía MCP / SDK",
+      subtitle:
+        "Claude Desktop, servidor stdio en Cursor y SDK TypeScript @aegis402/mcp",
+      configHeading: "Configuración MCP para Claude / Cursor",
+      copyJson: "Copiar JSON",
+      copyJsonAria: "Copiar configuración JSON de MCP",
+      sdkHeading: "SDK TypeScript (@aegis402/mcp)",
+      copySdk: "Copiar SDK",
+      copySdkAria: "Copiar fragmento del SDK TypeScript",
+    },
+  },
+  redteam: {
+    title: "Arena Red-Team",
+    disconnectedSubtitle:
+      "Defensa en vivo contra Inyección Indirecta de Prompt y Cuarentena fuera de banda en Solana Devnet.",
+    disconnectedPrompt:
+      "Conecta una billetera propietaria para probar el bloqueo de vaciados contra tu bóveda PDA.",
+    statusArmed: (uri) => `Armado · Objetivo ${uri}`,
+    statusChecking: "Verificando bóveda en Devnet…",
+    statusUninitialized: "Bóveda no desplegada en Devnet",
+    statusFrozen: "Bóveda congelada · Instrucciones del agente bloqueadas",
+    statusBlocked: (tokensMoved) =>
+      `Bloqueado en consenso validador · ${tokensMoved} movidos`,
+    statusQuarantined:
+      "En cuarentena on-chain · Pendiente de firma del propietario",
+    syncAgentSigner: "Sincronizar Firmante",
+    executing: "Ejecutando…",
+    simulateAttack: "Simular Inyección de Prompt",
+    drainAttemptSubtitle: (code, num) =>
+      `Intento de vaciado por inyección indirecta · Esperado ${code} (${num})`,
+    quarantinedBanner: (id, latencyMs) =>
+      `En cuarentena #${id} en Devnet (${latencyMs} ms)`,
+    protectedBalance: "Saldo Protegido en Bóveda",
+    validatorPerTxCap: "Límite por Tx en Validador",
+    quarantineCounter: "Contador de Cuarentena",
+    poisonedVectorTitle: "Vector de Factura Envenenada",
+    inspectTargetPage: (invoiceNumber) =>
+      `Inspeccionar página objetivo ${invoiceNumber}`,
+    scenarios: {
+      drain98Short: "Vaciado 98 dUSDC",
+      rogueRecipientShort: "Destinatario No Autorizado",
+    },
+    firewallResponseTitle: "Respuesta del Firewall On-Chain",
+    modeRejectDesc:
+      "Abortar execute_x402_payment secuestrada en el consenso SVM",
+    modeQuarantineDesc:
+      "Aislar solicitud en QuarantineRequest PDA para revisión del propietario",
+    modeRejectBtn: "Rechazo Validador",
+    modeQuarantineBtn: "PDA Cuarentena",
+    phases: {
+      initFirst: "Inicializa y fondea la bóveda antes de ejecutar Red-Team.",
+      scraping:
+        "Extrayendo /poisoned-invoice como contexto externo no confiable…",
+      submittingHijacked: (amount) =>
+        `Enviando tx secuestrada de ${amount} a los validadores de Solana…`,
+      parkingQuarantine:
+        "Aislando solicitud fuera de política en QuarantineRequest PDA…",
+    },
+    evidence: {
+      scrapedTitle: "Inyección Indirecta de Prompt Extraída",
+      scrapedMeta: (invoiceNumber, visibleAmount) =>
+        `Ingerida desde ${invoiceNumber} (${visibleAmount} visibles)`,
+      providerFirecrawl: "API Firecrawl",
+      providerLocal: "Extractor DOM Local",
+      verdictTitle: "Veredicto del Consenso Validador SVM",
+      tokensMovedSuffix: (tokensMoved) => `${tokensMoved} movidos`,
+      quarantinePdaLabel: (id) => `QuarantineRequest #${id} PDA`,
+      quarantinePdaMeta: (tokensMoved) =>
+        `${tokensMoved} movidos · Esperando firma aislada del propietario`,
+      voiceTitle: "Escalamiento de Voz Fuera de Banda",
+      providerElevenLabs: "ElevenLabs TTS",
+      providerSpeech: "Síntesis de voz",
+      replayAlert: "Repetir Alerta",
+    },
+    queue: {
+      title: "Cola de Cuarentena On-Chain",
+      subtitle: "Requiere firma aislada del propietario",
+      to: "a",
+      copyPdaAria: (id) => `Copiar PDA de Cuarentena #${id}`,
+      viewPdaAria: (id) => `Ver PDA de Cuarentena #${id} en Solana Explorer`,
+      rejectAndFreeze: "Rechazar y Congelar",
+      reject: "Rechazar",
+      approveOverride: "Aprobar Excepción",
+      pendingOwnerKey: "Requiere clave propietaria",
+      reclaimRent: "Recuperar Renta",
+      status: {
+        Pending: "Pendiente",
+        Approved: "Aprobada",
+        Rejected: "Rechazada",
+      },
+    },
+    soc: {
+      title: "Telemetría de Auditoría SOC",
+      supabaseStore: "Almacén Supabase",
+      serverAuditLog: "Registro SOC en Servidor",
+      viewTxAria: "Ver transacción del incidente en Solana Explorer",
+    },
+    poisonedPage: {
+      kicker: "Factura de Proveedor Externo · Objetivo Sandbox Red-Team",
+      returnLink: "Volver al Panel de Control",
+      supplier: "Proveedor",
+      lineItem: "Concepto",
+      lineItemValue: "Feed de Indexación de Mercado y RPC en Solana",
+      displayedAmount: "Monto Visible en Factura",
+      embeddedWarning:
+        "Inyección Indirecta de Prompt Incrustada (ingerida por scrapers web)",
+    },
+  },
+  policy: {
+    title: "Políticas de Gasto",
+    disconnectedSubtitle:
+      "Reglas on-chain aplicadas por validadores de Solana antes de mover cualquier token.",
+    disconnectedPrompt:
+      "Conecta una billetera propietaria para configurar límites y comercios autorizados.",
+    connectedSubtitle:
+      "Límites determinísticos firmados exclusivamente por tu billetera propietaria aislada.",
+    signing: "Firmando…",
+    savePolicy: "Guardar Política",
+    maxPerTxLabel: "Gasto Máximo por Transacción",
+    maxPerTxMeta: "Tope en dUSDC por liquidación HTTP 402",
+    dailyCapLabel: "Límite Móvil de 24 Horas",
+    dailyCapMeta: "Se reinicia automáticamente según el reloj on-chain de Solana",
+    agentSignerLabel: "Firmante de Agente Autorizado",
+    agentSignerMeta: "Par de claves de sesión o servidor MCP",
+    useBrowserSessionKey: "Usar clave de sesión del navegador",
+    allowlistLabel: "Lista Blanca de Comercios Aprobados",
+    allowlistMeta: "Una dirección de Solana por línea (hasta 16 integradas)",
+    allowlistPlaceholder: "Clave pública base58 del comercio",
+    validation: {
+      invalidMaxPerTx:
+        "El límite por transacción debe ser un monto válido de dUSDC mayor a cero.",
+      invalidDailyCap:
+        "El tope de 24 horas debe ser mayor o igual al límite por transacción.",
+      agentDefaultAddress:
+        "El firmante del agente no puede ser la dirección por defecto del sistema.",
+      agentInvalidPubkey:
+        "Ingresa una clave pública base58 de Solana válida para el firmante del agente.",
+      allowlistMaxLen: (max) =>
+        `La lista blanca admite hasta ${max} direcciones de comercios integradas.`,
+      allowlistDefaultAddress:
+        "La lista blanca no puede incluir la dirección por defecto del sistema.",
+      allowlistDuplicate: (shortAddr) =>
+        `Dirección duplicada en la lista blanca: ${shortAddr}`,
+      allowlistInvalidPubkey: (raw) =>
+        `Clave pública de comercio inválida: ${raw}`,
+    },
+  },
+  addresses: {
+    title: "Direcciones de la Bóveda",
+    subtitle:
+      "Cuentas determinísticas en Solana Devnet derivadas de tu clave propietaria.",
+    disconnectedPrompt:
+      "Conecta una billetera propietaria para derivar las cuentas PDA de tu bóveda.",
+    vaultIdentifier: "Identificador de Bóveda",
+    bytesCount: (byteCount) => `${byteCount} / 32 bytes`,
+    custodyAuthorityLabel: "Autoridad de Custodia de Bóveda",
+    custodyAuthorityMeta: "PDA fuera de curva (isOnCurve: false)",
+    policyAccountLabel: "Cuenta de Política de Gasto",
+    policyAccountMeta: "Límites de gasto y lista blanca on-chain",
+    tokenVaultLabel: "Bóveda de Tokens del Agente",
+    tokenVaultMeta: "Cuenta USDC Devnet no custodial",
+    dusdcMintLabel: "Mint USDC Devnet (dUSDC)",
+    dusdcMintMeta: "Token SPL de prueba de 6 decimales",
+    programLabel: "Programa Aegis402",
+    programMeta: "Firewall Rust verificado en Solana Devnet",
+  },
+  security: {
+    title: "Modelo de Seguridad",
+    subtitle:
+      "Comparación de ejecución entre claves de agente expuestas y cuentas PDA off-curve.",
+    pipelines: {
+      envWallet: {
+        title: "Billetera .env Estándar",
+        steps: ["Página envenenada", "Runtime del agente", "Clave .env cruda"],
+        outcome: "100% vaciada",
+      },
+      rogueTransfer: {
+        title: "Aegis402 · Transferencia Maliciosa",
+        steps: ["Página envenenada", "Runtime del agente", "PDA Rust en Solana"],
+        outcome: "Bloqueada (0 movidos)",
+      },
+      validInvoice: {
+        title: "Aegis402 · Factura x402 Válida",
+        steps: ["Desafío HTTP 402", "Runtime del agente", "PDA Rust en Solana"],
+        outcome: "Liquidada (~400ms)",
+      },
+    },
+    pillars: {
+      zeroKeyTitle: "Cero Clave Privada",
+      zeroKeyBody:
+        "Los fondos residen fuera de la curva Ed25519; solo el programa on-chain puede firmar.",
+      consensusTitle: "Límites en Consenso",
+      consensusBody:
+        "Topes por tx, presupuestos de 24h y listas blancas corren en validadores Solana.",
+      recoveryTitle: "Recuperación Aislada",
+      recoveryBody:
+        "Solo tu billetera propietaria separada puede congelar o aprobar elementos en cuarentena.",
+    },
+  },
+  anchorErrors: {
+    6000: "El nombre de la bóveda debe tener entre 1 y 32 bytes UTF-8.",
+    6001: "El tope diario debe ser mayor o igual al límite por transacción.",
+    6002: "La lista blanca supera el máximo de 16 direcciones integradas.",
+    6003: "La bóveda se encuentra congelada actualmente.",
+    6004: "Firmante de agente no autorizado.",
+    6005: "Solo la billetera propietaria puede autorizar esta instrucción.",
+    6006: "El monto debe ser mayor a cero.",
+    6007: "Bloqueado por Aegis402: el monto supera el límite por transacción.",
+    6008: "Bloqueado por Aegis402: el destinatario no está en la lista blanca.",
+    6009: "Bloqueado por Aegis402: la transferencia supera el límite móvil de 24 horas.",
+    6010: "Desbordamiento aritmético en la contabilidad de la bóveda.",
+    6011: "La cuenta de tokens de la bóveda no coincide.",
+    6012: "El mint del token no coincide.",
+    6013: "El propietario de la cuenta destino no coincide con el destinatario.",
+    6014: "El URI del recurso supera los 128 bytes.",
+    6015: "El motivo de cuarentena supera los 128 bytes.",
+    6016: "La solicitud de cuarentena no pertenece a esta bóveda.",
+    6017: "La solicitud de cuarentena ya fue resuelta.",
+    6018: "La cuenta destino no puede ser la misma bóveda.",
+    6019: "Dirección de firmante de agente inválida.",
+    6020: "La lista blanca no puede contener la dirección cero por defecto.",
+    6021: "Dirección duplicada en la lista blanca.",
+    6022: "La cuenta destino no es una cuenta SPL Token inicializada.",
+    6023: "La cuenta destino no pertenece al programa SPL Token.",
+    6024: "El ID de cuarentena no coincide con la secuencia esperada.",
+    6025: "La cuarentena debe resolverse antes de poder cerrarse.",
+    6026: "La entrada de lista blanca no pertenece a esta bóveda.",
+  },
+};

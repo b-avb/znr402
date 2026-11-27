@@ -3,11 +3,14 @@
 import { AddressRow } from "@/components/ui/AddressRow";
 import { Button } from "@/components/ui/Button";
 import { PUBLIC_APP_CONFIG } from "@/config/env";
-import { utf8ByteLength } from "@/lib/format";
 import { useOwnerWallet } from "@/hooks/useOwnerWallet";
 import { useVaultControl } from "@/hooks/useVaultControl";
+import { useI18n } from "@/i18n";
+import { utf8ByteLength } from "@/lib/format";
 
 export function AddressesView() {
+  const { m } = useI18n();
+  const a = m.addresses;
   const {
     connected,
     vaultName,
@@ -25,20 +28,18 @@ export function AddressesView() {
     <div className="mx-auto w-full max-w-3xl">
       <div>
         <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-zinc-100">
-          Vault Addresses
+          {a.title}
         </h1>
-        <p className="mt-1 text-[13px] text-zinc-400">
-          Deterministic Solana Devnet accounts derived from your owner key.
-        </p>
+        <p className="mt-1 text-[13px] text-zinc-400">{a.subtitle}</p>
       </div>
 
       {!connected ? (
         <div className="mt-8 flex items-center justify-between gap-4 border-y border-white/[0.06] py-5">
           <span className="text-[13px] text-zinc-400">
-            Connect an owner wallet to derive your personal vault PDAs.
+            {a.disconnectedPrompt}
           </span>
           <Button variant="primary" size="sm" onClick={openConnectModal}>
-            Connect Wallet
+            {m.common.connectWallet}
           </Button>
         </div>
       ) : (
@@ -49,10 +50,10 @@ export function AddressesView() {
                 htmlFor="addresses-vault-id"
                 className="text-[13px] font-medium text-zinc-200"
               >
-                Vault Identifier
+                {a.vaultIdentifier}
               </label>
               <div className="text-[12px] text-zinc-500">
-                {byteCount} / 32 bytes
+                {a.bytesCount(byteCount)}
               </div>
             </div>
 
@@ -84,20 +85,20 @@ export function AddressesView() {
         {connected && vaultPreview ? (
           <>
             <AddressRow
-              label="Vault Custody Authority"
-              meta="Off-curve PDA (isOnCurve: false)"
+              label={a.custodyAuthorityLabel}
+              meta={a.custodyAuthorityMeta}
               address={vaultPreview.vaultAuthority}
               showFullOnDesktop
             />
             <AddressRow
-              label="Spend Policy Account"
-              meta="On-chain spend caps and allowlist"
+              label={a.policyAccountLabel}
+              meta={a.policyAccountMeta}
               address={vaultPreview.vaultPolicy}
               showFullOnDesktop
             />
             <AddressRow
-              label="Agent Token Vault"
-              meta="Non-custodial Devnet USDC account"
+              label={a.tokenVaultLabel}
+              meta={a.tokenVaultMeta}
               address={vaultPreview.vaultTokenAccount}
               showFullOnDesktop
             />
@@ -106,16 +107,16 @@ export function AddressesView() {
 
         {faucetMeta.dusdcMint ? (
           <AddressRow
-            label="Devnet USDC Mint (dUSDC)"
-            meta="6-decimal SPL test token mint"
+            label={a.dusdcMintLabel}
+            meta={a.dusdcMintMeta}
             address={faucetMeta.dusdcMint}
             showFullOnDesktop
           />
         ) : null}
 
         <AddressRow
-          label="Aegis402 Program"
-          meta="Verified Rust firewall on Solana Devnet"
+          label={a.programLabel}
+          meta={a.programMeta}
           address={PUBLIC_APP_CONFIG.aegisProgramIdBase58}
           showFullOnDesktop
         />

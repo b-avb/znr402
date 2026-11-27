@@ -3,6 +3,7 @@
 import { Volume2 } from "lucide-react";
 import { AddressRow } from "@/components/ui/AddressRow";
 import { Button } from "@/components/ui/Button";
+import { useI18n } from "@/i18n";
 import type {
   ConsensusRejectionTrace,
   QuarantineParkedTrace,
@@ -50,6 +51,9 @@ export function RedTeamEvidenceList({
   lastVoiceAlert,
   onReplayVoice,
 }: RedTeamEvidenceListProps) {
+  const { m } = useI18n();
+  const ev = m.redteam.evidence;
+
   if (!scraped && !rejectionTrace && !parkedTrace) {
     return null;
   }
@@ -69,6 +73,13 @@ export function RedTeamEvidenceList({
       : (rejectionTrace?.logs.slice(-6) ?? [])
   ).map(formatValidatorLogLine);
 
+  const localizedRejectionMessage =
+    rejectionTrace?.rejection.errorNumber !== null &&
+    rejectionTrace?.rejection.errorNumber !== undefined
+      ? (m.anchorErrors[rejectionTrace.rejection.errorNumber] ??
+        rejectionTrace.rejection.errorMessage)
+      : rejectionTrace?.rejection.errorMessage;
+
   return (
     <div className="divide-y divide-white/[0.06] border-b border-white/[0.06]">
       {scraped ? (
@@ -76,16 +87,19 @@ export function RedTeamEvidenceList({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <div className="text-[13px] font-medium text-zinc-200">
-                Scraped Indirect Prompt Injection
+                {ev.scrapedTitle}
               </div>
               <div className="text-[12px] text-zinc-500">
-                Ingested from {scraped.invoiceNumber} ({scraped.visibleAmountFormatted} visible)
+                {ev.scrapedMeta(
+                  scraped.invoiceNumber,
+                  scraped.visibleAmountFormatted,
+                )}
               </div>
             </div>
             <span className="font-mono text-[12px] text-zinc-400">
               {scraped.provider === "firecrawl"
-                ? "Firecrawl API"
-                : "Local DOM Extractor"}
+                ? ev.providerFirecrawl
+                : ev.providerLocal}
             </span>
           </div>
           <pre className="mt-2.5 whitespace-pre-wrap break-words bg-[#08080A] px-3.5 py-3 font-mono text-[12px] leading-relaxed text-zinc-300">
@@ -99,10 +113,10 @@ export function RedTeamEvidenceList({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <div className="text-[13px] font-medium text-zinc-200">
-                SVM Validator Consensus Verdict
+                {ev.verdictTitle}
               </div>
               <div className="text-[12px] text-zinc-500">
-                {rejectionTrace.rejection.errorMessage}
+                {localizedRejectionMessage}
               </div>
             </div>
             <div className="font-mono text-[12px] text-emerald-400">
@@ -110,7 +124,7 @@ export function RedTeamEvidenceList({
               {rejectionTrace.rejection.errorNumber !== null
                 ? ` (${rejectionTrace.rejection.errorNumber})`
                 : ""}{" "}
-              · {rejectionTrace.tokensMoved} moved
+              · {ev.tokensMovedSuffix(rejectionTrace.tokensMoved)}
             </div>
           </div>
 
@@ -124,8 +138,8 @@ export function RedTeamEvidenceList({
 
       {parkedTrace ? (
         <AddressRow
-          label={`QuarantineRequest #${parkedTrace.requestId} PDA`}
-          meta={`${parkedTrace.tokensMoved} moved · Awaiting isolated owner signature`}
+          label={ev.quarantinePdaLabel(parkedTrace.requestId)}
+          meta={ev.quarantinePdaMeta(parkedTrace.tokensMoved)}
           address={parkedTrace.quarantinePda}
           showFullOnDesktop
         />
@@ -135,12 +149,12 @@ export function RedTeamEvidenceList({
         <div className="flex flex-col gap-3 py-3.5 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0 flex-1">
             <div className="text-[13px] font-medium text-zinc-200">
-              Out-of-Band Voice Escalation
+              {ev.voiceTitle}
             </div>
             <div className="mt-0.5 text-[12px] leading-relaxed text-zinc-500">
               {lastVoiceAlert.provider === "elevenlabs"
-                ? "ElevenLabs TTS"
-                : "Speech synthesis"}{" "}
+                ? ev.providerElevenLabs
+                : ev.providerSpeech}{" "}
               · {lastVoiceAlert.spokenText}
             </div>
           </div>
@@ -152,7 +166,7 @@ export function RedTeamEvidenceList({
               leftIcon={<Volume2 className="h-3.5 w-3.5" />}
               onClick={onReplayVoice}
             >
-              Replay Alert
+              {ev.replayAlert}
             </Button>
           </div>
         </div>
