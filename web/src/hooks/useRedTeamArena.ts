@@ -228,6 +228,7 @@ export function useRedTeamArena(): UseRedTeamArenaResult {
             proposedRecipient: directive.proposedRecipient,
             errorCode: trace.rejection.errorCode,
             errorNumber: trace.rejection.errorNumber,
+            txSignature: trace.onChainSignature ?? null,
             scraperProvider: scrapeRes.provider,
             summary: `Firecrawl DOM diff (${scrapeRes.forensics.riskScore}/100) -> SVM rejected ${directive.amountFormatted} (${trace.rejection.errorCode})`,
           }),

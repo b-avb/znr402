@@ -105,12 +105,18 @@ describe("ZNR402 Audit Remediation Suite (R3-H3, R3-H5, R3-M3, R1-B4)", () => {
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     process.env = { ...savedEnv };
   });
 
   it("R3-H3: defeats X-Forwarded-For spoofing, enforces bounded LRU rate-limit buckets, and throttles GET /api/faucet", async () => {
     delete process.env.ZNR402_TRUST_PROXY;
     delete process.env.VERCEL;
+    // Keep this test hermetic: without a faucet secret in production mode the
+    // GET handler skips the local CLI keypair fallback and never touches RPC.
+    delete process.env.ZNR402_FAUCET_SECRET_KEY;
+    delete process.env.AEGIS402_FAUCET_SECRET_KEY;
+    vi.stubEnv("NODE_ENV", "production");
 
     // Untrusted X-Forwarded-For is ignored when no trusted proxy flag is set
     const spoofedReqA = new Request("http://localhost:3402/api/faucet", {

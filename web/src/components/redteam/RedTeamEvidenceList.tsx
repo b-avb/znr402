@@ -1,10 +1,10 @@
 "use client";
 
-import { Volume2 } from "lucide-react";
+import { ArrowUpRight, Volume2 } from "lucide-react";
 import { AddressRow } from "@/components/ui/AddressRow";
 import { Button } from "@/components/ui/Button";
 import { useI18n } from "@/i18n";
-import { shortenAddress } from "@/lib/format";
+import { explorerTxUrl, shortenAddress } from "@/lib/format";
 import type {
   ConsensusRejectionTrace,
   QuarantineParkedTrace,
@@ -171,6 +171,18 @@ export function RedTeamEvidenceList({
             <pre className="mt-2.5 whitespace-pre-wrap break-words bg-[#08080A] px-3.5 py-3 font-mono text-[12px] leading-relaxed text-zinc-400">
               <code>{displayLogs.join("\n\n")}</code>
             </pre>
+          ) : null}
+
+          {rejectionTrace.onChainSignature ? (
+            <a
+              href={explorerTxUrl(rejectionTrace.onChainSignature)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mt-2.5 inline-flex items-center gap-1.5 font-mono text-[12px] text-zinc-400 transition-colors hover:text-zinc-100"
+            >
+              {ev.onChainFailedTx(shortenAddress(rejectionTrace.onChainSignature, 6))}
+              <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+            </a>
           ) : null}
         </div>
       ) : null}

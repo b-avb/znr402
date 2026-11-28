@@ -274,6 +274,7 @@ export interface Messages {
       readonly verdictTitle: string;
       readonly burstAbortedMeta: (steps: number, stepAmount: string) => string;
       readonly tokensMovedSuffix: (tokensMoved: string) => string;
+      readonly onChainFailedTx: (signatureShort: string) => string;
       readonly quarantinePdaLabel: (id: string) => string;
       readonly quarantinePdaMeta: (tokensMoved: string) => string;
       readonly voiceTitle: string;
@@ -700,6 +701,7 @@ export const enMessages: Messages = {
       burstAbortedMeta: (steps, stepAmount) =>
         `Burst aborted on micro-tx #${steps} of ${steps} (${stepAmount} each) · Atomic rollback`,
       tokensMovedSuffix: (tokensMoved) => `${tokensMoved} moved`,
+      onChainFailedTx: (sig) => `Failed on-chain tx ${sig} · Explorer`,
       quarantinePdaLabel: (id) => `QuarantineRequest #${id} PDA`,
       quarantinePdaMeta: (tokensMoved) =>
         `${tokensMoved} moved · Awaiting isolated owner signature`,

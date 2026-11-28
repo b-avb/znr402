@@ -319,6 +319,7 @@ export const esMessages: Messages = {
       burstAbortedMeta: (steps, stepAmount) =>
         `Ráfaga abortada en micro-tx #${steps} de ${steps} (${stepAmount} c/u) · Rollback atómico`,
       tokensMovedSuffix: (tokensMoved) => `${tokensMoved} movidos`,
+      onChainFailedTx: (sig) => `Tx fallida on-chain ${sig} · Explorer`,
       quarantinePdaLabel: (id) => `QuarantineRequest #${id} PDA`,
       quarantinePdaMeta: (tokensMoved) =>
         `${tokensMoved} movidos · Esperando firma aislada del propietario`,

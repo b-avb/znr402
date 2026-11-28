@@ -319,6 +319,7 @@ export const ptMessages: Messages = {
       burstAbortedMeta: (steps, stepAmount) =>
         `Rajada abortada na micro-tx #${steps} de ${steps} (${stepAmount} cada) · Rollback atômico`,
       tokensMovedSuffix: (tokensMoved) => `${tokensMoved} movidos`,
+      onChainFailedTx: (sig) => `Tx com falha on-chain ${sig} · Explorer`,
       quarantinePdaLabel: (id) => `QuarantineRequest #${id} PDA`,
       quarantinePdaMeta: (tokensMoved) =>
         `${tokensMoved} movidos · Aguardando assinatura isolada do proprietário`,

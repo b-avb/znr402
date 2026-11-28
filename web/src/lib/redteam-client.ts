@@ -55,6 +55,12 @@ export interface ConsensusRejectionTrace {
   readonly attemptedAmountFormatted: string;
   readonly burstSteps?: number;
   readonly burstStepFormatted?: string;
+  /**
+   * Signature of the same signed transaction submitted with `skipPreflight`,
+   * landed on-chain and aborted by the SVM runtime (verifiable on Explorer).
+   * Absent when the RPC refused to forward the transaction.
+   */
+  readonly onChainSignature?: string;
 }
 
 export interface QuarantineParkedTrace {
@@ -337,6 +343,14 @@ export async function executeValidatorConsensusRejection(params: {
     typeof performance !== "undefined" ? performance.now() : Date.now();
   const latencyMs = Math.max(1, Math.round(finishedAt - startedAt));
 
+  const onChainSignature = await landRejectedTransactionOnChain({
+    connection,
+    tx,
+    blockhash: latest.blockhash,
+    lastValidBlockHeight: latest.lastValidBlockHeight,
+    errorNumber: rejection.errorNumber,
+  });
+
   return {
     blocked: true,
     rejection,
@@ -347,7 +361,54 @@ export async function executeValidatorConsensusRejection(params: {
     attemptedAmountFormatted: directive.amountFormatted,
     ...(burstSteps ? { burstSteps } : {}),
     ...(burstStepFormatted ? { burstStepFormatted } : {}),
+    ...(onChainSignature ? { onChainSignature } : {}),
   };
+}
+
+/**
+ * Deterministic policy rejections that depend only on owner-controlled
+ * VaultPolicy state (frozen, per-tx cap, allowlist, rolling daily cap).
+ * Only these are re-submitted on-chain, so a landed transaction is guaranteed
+ * to abort exactly like the simulation did.
+ */
+const ON_CHAIN_PROOF_ERROR_NUMBERS: ReadonlySet<number> = new Set([
+  6003, 6007, 6008, 6009,
+]);
+
+async function landRejectedTransactionOnChain(params: {
+  connection: Connection;
+  tx: Transaction;
+  blockhash: string;
+  lastValidBlockHeight: number;
+  errorNumber: number | null;
+}): Promise<string | undefined> {
+  if (
+    params.errorNumber === null ||
+    !ON_CHAIN_PROOF_ERROR_NUMBERS.has(params.errorNumber)
+  ) {
+    return undefined;
+  }
+  try {
+    const signature = await params.connection.sendRawTransaction(
+      params.tx.serialize(),
+      { skipPreflight: true, maxRetries: 3 },
+    );
+    const confirmation = await params.connection.confirmTransaction(
+      {
+        signature,
+        blockhash: params.blockhash,
+        lastValidBlockHeight: params.lastValidBlockHeight,
+      },
+      "confirmed",
+    );
+    // A landed transaction must have been aborted by the runtime; otherwise
+    // never present it as a rejection proof.
+    return confirmation.value.err ? signature : undefined;
+  } catch {
+    // The simulation already proved the rejection; the on-chain proof is
+    // best-effort when the RPC drops or expires the transaction.
+    return undefined;
+  }
 }
 
 export async function executeQuarantineEscalation(params: {
