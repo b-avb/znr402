@@ -2,6 +2,7 @@
 
 import type { WorkspaceSection } from "@/components/layout/AppSidebar";
 import { McpIntegrationDisclosure } from "@/components/payments/McpIntegrationDisclosure";
+import { OnChainReceiptsSection } from "@/components/payments/OnChainReceiptsSection";
 import { resolvePaymentReadiness } from "@/components/payments/payment-readiness";
 import { SettlementTraceList } from "@/components/payments/SettlementTraceList";
 import { Button } from "@/components/ui/Button";
@@ -256,6 +257,11 @@ export function PaymentsView({ onNavigate }: PaymentsViewProps) {
       </div>
 
       {trace ? <SettlementTraceList trace={trace} /> : null}
+
+      <OnChainReceiptsSection
+        vaultPolicy={isVaultInitialized && vaultPreview ? vaultPreview.vaultPolicy : null}
+        refreshTrigger={trace?.signature ?? null}
+      />
 
       <McpIntegrationDisclosure activeVaultPolicy={activeVaultPolicy} />
     </div>

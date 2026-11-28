@@ -321,3 +321,37 @@ export function computeRemainingDailyBudget(
     ? policy.dailyCap - effectiveSpent
     : 0n;
 }
+
+export const WHITELIST_ENTRY_SPACE = 8 + 32 + 32 + 8 + 1;
+export const WHITELIST_ENTRY_DISCRIMINATOR = new Uint8Array([
+  51, 70, 173, 81, 219, 192, 234, 62,
+]);
+export const PAYMENT_RECEIPT_DISCRIMINATOR = new Uint8Array([
+  168, 198, 209, 4, 60, 235, 126, 109,
+]);
+
+export interface DecodedWhitelistEntry {
+  readonly vaultPolicy: PublicKey;
+  readonly recipient: PublicKey;
+  readonly addedAt: bigint;
+  readonly bump: number;
+}
+
+export function decodeWhitelistEntryAccount(
+  raw: Uint8Array,
+): DecodedWhitelistEntry {
+  if (raw.byteLength < WHITELIST_ENTRY_SPACE) {
+    throw new Error("Account data is too short to be a WhitelistEntry.");
+  }
+  assertDiscriminator(raw, WHITELIST_ENTRY_DISCRIMINATOR, "WhitelistEntry");
+  const vaultPolicy = readPubkey(raw, 8);
+  const recipient = readPubkey(raw, 40);
+  const addedAt = readI64LE(raw, 72);
+  const bump = raw[80]!;
+  return {
+    vaultPolicy,
+    recipient,
+    addedAt,
+    bump,
+  };
+}

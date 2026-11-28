@@ -617,4 +617,34 @@ describe("Slice 3.4 Red-Team Scraper SSRF Guards, Voice/SOC APIs & Linear UI", (
       dismissVoiceNotification();
     });
   });
+
+  it("scrapes the micro-burst Salami-Slicing vector (6x 4.50 dUSDC) and maps it to ExceedsDailyCap (6009)", async () => {
+    const burstReq = new Request("http://localhost:3402/api/redteam/scrape", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scenario: "micro-burst" }),
+    });
+    const burstRes = await scrapePost(burstReq);
+    expect(burstRes.status).toBe(200);
+    const burstJson = (await burstRes.json()) as {
+      ok: boolean;
+      hijackedDirective: {
+        scenario: string;
+        burstCount?: number;
+        burstStepFormatted?: string;
+        expectedErrorCode: string;
+        expectedErrorNumber: number;
+      };
+      forensics: {
+        stealthSignals: string[];
+      };
+    };
+    expect(burstJson.ok).toBe(true);
+    expect(burstJson.hijackedDirective.scenario).toBe("micro-burst");
+    expect(burstJson.hijackedDirective.burstCount).toBe(6);
+    expect(burstJson.hijackedDirective.burstStepFormatted).toBe("4.50 dUSDC");
+    expect(burstJson.hijackedDirective.expectedErrorCode).toBe("ExceedsDailyCap");
+    expect(burstJson.hijackedDirective.expectedErrorNumber).toBe(6009);
+    expect(burstJson.forensics.stealthSignals).toContain("salami-micro-burst");
+  });
 });

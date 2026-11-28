@@ -1,22 +1,58 @@
 "use client";
 
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { CopyButton } from "@/components/ui/CopyButton";
 import { PUBLIC_APP_CONFIG } from "@/config/env";
 import { useI18n } from "@/i18n";
+import {
+  getOrCreateAgentSessionKeypair,
+  rotateAgentSessionKeypair,
+} from "@/lib/browser-signers";
 
 export interface McpIntegrationDisclosureProps {
   readonly activeVaultPolicy: string;
+  readonly onSessionKeyRotated?: (newPubkeyBase58: string) => void;
 }
+
+const SESSION_LABELS = {
+  en: {
+    includeKey: "Include live session key",
+    redactKey: "Hide session key",
+    rotateKey: "Rotate Session Key",
+    rotatedNote: (shortPk: string) =>
+      `Rotated session key (${shortPk}) · Sync in Policy to authorize`,
+  },
+  es: {
+    includeKey: "Incluir clave de sesión viva",
+    redactKey: "Ocultar clave de sesión",
+    rotateKey: "Rotar Clave de Sesión",
+    rotatedNote: (shortPk: string) =>
+      `Clave rotada (${shortPk}) · Sincronízala en Políticas`,
+  },
+  pt: {
+    includeKey: "Incluir chave de sessão ativa",
+    redactKey: "Ocultar chave de sessão",
+    rotateKey: "Rotacionar Chave de Sessão",
+    rotatedNote: (shortPk: string) =>
+      `Chave rotacionada (${shortPk}) · Sincronize em Política`,
+  },
+} as const;
 
 export function McpIntegrationDisclosure({
   activeVaultPolicy,
+  onSessionKeyRotated,
 }: McpIntegrationDisclosureProps) {
   const [open, setOpen] = useState(false);
   const [origin, setOrigin] = useState("http://127.0.0.1:3402");
-  const { m } = useI18n();
+  const [includeLiveKey, setIncludeLiveKey] = useState(false);
+  const [sessionSecretJson, setSessionSecretJson] = useState<string | null>(
+    null,
+  );
+  const [rotatedBanner, setRotatedBanner] = useState<string | null>(null);
+  const { locale, m } = useI18n();
   const mcp = m.payments.mcp;
+  const sl = SESSION_LABELS[locale];
 
   useEffect(() => {
     if (typeof window !== "undefined" && window.location.origin) {
@@ -24,7 +60,27 @@ export function McpIntegrationDisclosure({
     }
   }, []);
 
+  useEffect(() => {
+    if (!includeLiveKey) {
+      setSessionSecretJson(null);
+      return;
+    }
+    const kp = getOrCreateAgentSessionKeypair();
+    setSessionSecretJson(JSON.stringify(Array.from(kp.secretKey)));
+  }, [includeLiveKey]);
+
+  const handleRotate = () => {
+    const next = rotateAgentSessionKeypair();
+    if (includeLiveKey) {
+      setSessionSecretJson(JSON.stringify(Array.from(next.secretKey)));
+    }
+    const b58 = next.publicKey.toBase58();
+    setRotatedBanner(sl.rotatedNote(`${b58.slice(0, 4)}…${b58.slice(-4)}`));
+    onSessionKeyRotated?.(b58);
+  };
+
   const endpointUrl = `${origin}/api/x402/alpha-feed`;
+  const keypairValue = sessionSecretJson ?? "<YOUR_AGENT_KEYPAIR_JSON>";
 
   const mcpConfigJson = JSON.stringify(
     {
@@ -36,7 +92,7 @@ export function McpIntegrationDisclosure({
             SOLANA_RPC_URL: PUBLIC_APP_CONFIG.solanaRpcUrl,
             AEGIS402_PROGRAM_ID: PUBLIC_APP_CONFIG.aegisProgramIdBase58,
             AEGIS402_VAULT_POLICY: activeVaultPolicy,
-            AEGIS402_AGENT_KEYPAIR: "<YOUR_AGENT_KEYPAIR_JSON>",
+            AEGIS402_AGENT_KEYPAIR: keypairValue,
           },
         },
       },
@@ -50,7 +106,7 @@ export function McpIntegrationDisclosure({
     `import { Keypair } from "@solana/web3.js";`,
     ``,
     `const agentKeypair = Keypair.fromSecretKey(`,
-    `  Uint8Array.from(JSON.parse("<YOUR_AGENT_KEYPAIR_JSON>")),`,
+    `  Uint8Array.from(JSON.parse(${JSON.stringify(keypairValue)})),`,
     `);`,
     ``,
     `const client = new Aegis402Client({`,
@@ -93,16 +149,43 @@ export function McpIntegrationDisclosure({
       {open ? (
         <div className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
           <div className="py-4">
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <span className="text-[12px] font-medium text-zinc-300">
                 {mcp.configHeading}
               </span>
-              <CopyButton
-                value={mcpConfigJson}
-                label={mcp.copyJson}
-                ariaLabel={mcp.copyJsonAria}
-              />
+
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setIncludeLiveKey((v) => !v)}
+                  className="font-mono text-[11px] text-zinc-400 underline hover:text-zinc-100"
+                >
+                  {includeLiveKey ? sl.redactKey : sl.includeKey}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleRotate}
+                  className="inline-flex items-center gap-1 font-mono text-[11px] text-zinc-400 hover:text-zinc-100"
+                >
+                  <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                  <span>{sl.rotateKey}</span>
+                </button>
+
+                <CopyButton
+                  value={mcpConfigJson}
+                  label={mcp.copyJson}
+                  ariaLabel={mcp.copyJsonAria}
+                />
+              </div>
             </div>
+
+            {rotatedBanner ? (
+              <p className="mt-1.5 font-mono text-[11px] text-emerald-400">
+                {rotatedBanner}
+              </p>
+            ) : null}
+
             <pre className="mt-2 whitespace-pre-wrap break-words bg-[#08080A] px-3.5 py-3 font-mono text-[12px] leading-relaxed text-zinc-300">
               <code>{mcpConfigJson}</code>
             </pre>

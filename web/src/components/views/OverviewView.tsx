@@ -7,6 +7,7 @@ import { AddressRow } from "@/components/ui/AddressRow";
 import { Button } from "@/components/ui/Button";
 import { TxFeedbackBanner } from "@/components/ui/TxFeedbackBanner";
 import { OwnerWithdrawRow } from "@/components/vault/OwnerWithdrawRow";
+import { PollarFundVaultButton } from "@/components/vault/PollarFundVaultButton";
 import { VaultOnboardingHero } from "@/components/vault/VaultOnboardingHero";
 import { useOwnerWallet } from "@/hooks/useOwnerWallet";
 import {
@@ -43,6 +44,7 @@ export function OverviewView({ onNavigate }: OverviewViewProps) {
   } = useOwnerWallet();
 
   const {
+    faucetMeta,
     sessionAgentAddress,
     vaultLoading,
     isVaultInitialized,
@@ -166,6 +168,16 @@ export function OverviewView({ onNavigate }: OverviewViewProps) {
                   ? m.common.minting
                   : m.common.mint100Dusdc}
               </Button>
+
+              {isPollarAuthenticated && vaultPreview ? (
+                <PollarFundVaultButton
+                  vaultTokenAccount={vaultPreview.vaultTokenAccount}
+                  dusdcMint={faucetMeta.dusdcMint}
+                  onSettled={() => {
+                    void refreshVaultState();
+                  }}
+                />
+              ) : null}
 
               <Button
                 variant="secondary"

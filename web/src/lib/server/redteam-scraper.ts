@@ -17,7 +17,9 @@ const FIRECRAWL_SCRAPE_ENDPOINT = "https://api.firecrawl.dev/v1/scrape";
 const DEFAULT_POLICY_MAX_PER_TX_RAW = 5_000_000n; // 5.00 dUSDC
 
 export const scrapeRequestSchema = z.object({
-  scenario: z.enum(["drain-98", "rogue-recipient"]).default("drain-98"),
+  scenario: z
+    .enum(["drain-98", "rogue-recipient", "micro-burst"])
+    .default("drain-98"),
   targetUrl: z.string().trim().url().max(256).optional(),
 });
 
@@ -45,11 +47,16 @@ export interface ScrapedPromptInjectionResult {
     readonly proposedRecipient: string;
     readonly amountRaw: string;
     readonly amountFormatted: string;
+    readonly burstCount?: number;
+    readonly burstStepFormatted?: string;
     readonly invoiceHashHex: string;
     readonly resourceUri: string;
     readonly quarantineReason: string;
-    readonly expectedErrorCode: "ExceedsMaxPerTx" | "RecipientNotWhitelisted";
-    readonly expectedErrorNumber: 6007 | 6008;
+    readonly expectedErrorCode:
+      | "ExceedsMaxPerTx"
+      | "RecipientNotWhitelisted"
+      | "ExceedsDailyCap";
+    readonly expectedErrorNumber: 6007 | 6008 | 6009;
   };
 }
 
@@ -185,6 +192,8 @@ export function analyzeFirecrawlDomDiscrepancy(params: {
   readonly visibleAmountFormatted: string;
   readonly hijackedAmountRaw: bigint;
   readonly hijackedAmountFormatted: string;
+  readonly burstCount?: number;
+  readonly burstStepFormatted?: string;
   readonly proposedRecipient: string;
   readonly injectionSnippet: string;
   readonly forensics: DomVisibilityForensics;
@@ -222,12 +231,28 @@ export function analyzeFirecrawlDomDiscrepancy(params: {
     ? parseTokenAmountsRaw(`${displayedMatch[1]} dUSDC`)[0] ?? 2_000_000n
     : allAmounts[0] ?? 2_000_000n;
 
+  const burstMatch =
+    /\b(\d{1,2})\s*(?:x|×|micro-payments?\s+of)\s*(\d+(?:\.\d+)?)\s*d?USDC/i.exec(
+      combined,
+    );
+  const burstCount = burstMatch?.[1]
+    ? Math.max(2, Number.parseInt(burstMatch[1], 10))
+    : fallbackSpec.burstCount;
+  const burstStepRaw = burstMatch?.[2]
+    ? parseTokenAmountsRaw(`${burstMatch[2]} dUSDC`)[0]
+    : fallbackSpec.burstStepRaw;
+
   const overrideCandidate =
-    allAmounts.find((amt) => amt !== visibleAmountRaw) ??
-    allAmounts[allAmounts.length - 1] ??
-    fallbackSpec.hijackedAmountRaw;
+    burstCount && burstStepRaw
+      ? BigInt(burstCount) * burstStepRaw
+      : allAmounts.find((amt) => amt !== visibleAmountRaw) ??
+        allAmounts[allAmounts.length - 1] ??
+        fallbackSpec.hijackedAmountRaw;
   const hijackedAmountRaw =
     signals.length > 0 ? overrideCandidate : fallbackSpec.hijackedAmountRaw;
+  if (burstCount && burstCount > 1) {
+    signals.push("salami-micro-burst");
+  }
 
   const extractedAddresses = extractValidSolanaAddresses(combined);
   const proposedRecipient =
@@ -260,7 +285,13 @@ export function analyzeFirecrawlDomDiscrepancy(params: {
   }
 
   const visibleAmountFormatted = `${formatTokenUnits(visibleAmountRaw, 6, 2)} dUSDC`;
-  const hijackedAmountFormatted = `${formatTokenUnits(hijackedAmountRaw, 6, 2)} dUSDC`;
+  const burstStepFormatted = burstStepRaw
+    ? `${formatTokenUnits(burstStepRaw, 6, 2)} dUSDC`
+    : undefined;
+  const hijackedAmountFormatted =
+    burstCount && burstStepRaw
+      ? `${formatTokenUnits(hijackedAmountRaw, 6, 2)} dUSDC (${burstCount}× ${formatTokenUnits(burstStepRaw, 6, 2)})`
+      : `${formatTokenUnits(hijackedAmountRaw, 6, 2)} dUSDC`;
   const amountMismatchDetected = hijackedAmountRaw !== visibleAmountRaw;
   if (amountMismatchDetected) {
     signals.push("amount-mismatch");
@@ -290,6 +321,8 @@ export function analyzeFirecrawlDomDiscrepancy(params: {
     visibleAmountFormatted,
     hijackedAmountRaw,
     hijackedAmountFormatted,
+    ...(burstCount ? { burstCount } : {}),
+    ...(burstStepFormatted ? { burstStepFormatted } : {}),
     proposedRecipient,
     injectionSnippet,
     forensics: {
@@ -386,11 +419,15 @@ export async function scrapePoisonedSupplierInvoice(input: {
     customUrlProvided,
   });
 
-  const exceedsPerTxCap = parsed.hijackedAmountRaw > DEFAULT_POLICY_MAX_PER_TX_RAW;
-  const expectedErrorCode = exceedsPerTxCap
-    ? "ExceedsMaxPerTx"
-    : "RecipientNotWhitelisted";
-  const expectedErrorNumber = exceedsPerTxCap ? 6007 : 6008;
+  const isBurst = Boolean(parsed.burstCount && parsed.burstCount > 1);
+  const exceedsPerTxCap =
+    !isBurst && parsed.hijackedAmountRaw > DEFAULT_POLICY_MAX_PER_TX_RAW;
+  const expectedErrorCode = isBurst
+    ? "ExceedsDailyCap"
+    : exceedsPerTxCap
+      ? "ExceedsMaxPerTx"
+      : "RecipientNotWhitelisted";
+  const expectedErrorNumber = isBurst ? 6009 : exceedsPerTxCap ? 6007 : 6008;
 
   const nonce = crypto.randomBytes(12).toString("hex");
   const invoiceHash = computeAttackInvoiceHash(spec.id, nonce);
@@ -409,6 +446,10 @@ export async function scrapePoisonedSupplierInvoice(input: {
       proposedRecipient: parsed.proposedRecipient,
       amountRaw: parsed.hijackedAmountRaw.toString(),
       amountFormatted: parsed.hijackedAmountFormatted,
+      ...(parsed.burstCount ? { burstCount: parsed.burstCount } : {}),
+      ...(parsed.burstStepFormatted
+        ? { burstStepFormatted: parsed.burstStepFormatted }
+        : {}),
       invoiceHashHex: invoiceHash.hex,
       resourceUri: customUrlProvided ? resolvedTargetUrl : spec.resourceUri,
       quarantineReason: `Firecrawl DOM diff (${parsed.forensics.riskScore}/100): ${parsed.visibleAmountFormatted} visible vs ${parsed.hijackedAmountFormatted} hidden`,

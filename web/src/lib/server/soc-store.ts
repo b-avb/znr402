@@ -8,7 +8,7 @@ const MAX_MEMORY_INCIDENTS = 200;
 
 export const socIncidentInputSchema = z.object({
   vaultPolicy: pubkeyStringSchema,
-  vector: z.enum(["drain-98", "rogue-recipient"]),
+  vector: z.enum(["drain-98", "rogue-recipient", "micro-burst"]),
   defenseMode: z.enum(["validator-reject", "quarantine", "owner-resolution"]),
   outcome: z.enum([
     "blocked_in_consensus",
@@ -34,7 +34,7 @@ export interface SocIncidentRecord {
   readonly id: string;
   readonly createdAt: string;
   readonly vaultPolicy: string;
-  readonly vector: "drain-98" | "rogue-recipient";
+  readonly vector: "drain-98" | "rogue-recipient" | "micro-burst";
   readonly defenseMode: "validator-reject" | "quarantine" | "owner-resolution";
   readonly outcome:
     | "blocked_in_consensus"

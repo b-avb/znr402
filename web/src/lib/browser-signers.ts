@@ -71,6 +71,21 @@ export function getOrCreateAgentSessionKeypair(): Keypair {
 }
 
 /**
+ * Generates and persists a fresh ephemeral `agent_signer` session keypair,
+ * invalidating prior session credentials once synced via `update_policy`.
+ */
+export function rotateAgentSessionKeypair(): Keypair {
+  const prevPk = memoryAgentKeypair?.publicKey;
+  let next = Keypair.generate();
+  while (prevPk && next.publicKey.equals(prevPk)) {
+    next = Keypair.generate();
+  }
+  memoryAgentKeypair = next;
+  writeKeypairToSessionStorage(AGENT_SESSION_STORAGE_KEY, next);
+  return next;
+}
+
+/**
  * Loads an active Devnet Sandbox Owner signer if the user explicitly enabled it.
  */
 export function loadActiveSandboxOwnerKeypair(): Keypair | null {

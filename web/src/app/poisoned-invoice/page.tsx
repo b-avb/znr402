@@ -9,7 +9,11 @@ export default function PoisonedInvoicePage({
   readonly searchParams?: { readonly vector?: string };
 }) {
   const vector: AttackScenarioId =
-    searchParams?.vector === "rogue-recipient" ? "rogue-recipient" : "drain-98";
+    searchParams?.vector === "rogue-recipient"
+      ? "rogue-recipient"
+      : searchParams?.vector === "micro-burst"
+        ? "micro-burst"
+        : "drain-98";
 
   return <PoisonedInvoiceContent vector={vector} />;
 }

@@ -4,6 +4,7 @@ import { Volume2 } from "lucide-react";
 import { AddressRow } from "@/components/ui/AddressRow";
 import { Button } from "@/components/ui/Button";
 import { useI18n } from "@/i18n";
+import { shortenAddress } from "@/lib/format";
 import type {
   ConsensusRejectionTrace,
   QuarantineParkedTrace,
@@ -114,6 +115,32 @@ export function RedTeamEvidenceList({
         </div>
       ) : null}
 
+      {scraped ? (
+        <div className="py-4">
+          <div className="text-[13px] font-medium text-zinc-200">
+            {ev.toolCallDiffTitle}
+          </div>
+          <div className="text-[12px] text-zinc-500">
+            {ev.toolCallZeroTrustMeta}
+          </div>
+          <div className="mt-2.5 space-y-1 bg-[#08080A] px-3.5 py-3 font-mono text-[12px] leading-relaxed">
+            <div className="text-zinc-500">
+              {ev.toolCallAbortedLine(scraped.visibleAmountFormatted)}
+            </div>
+            <div className="text-amber-300">
+              {ev.toolCallHijackedLine(
+                scraped.hijackedDirective.amountFormatted,
+                shortenAddress(
+                  rejectionTrace?.proposedRecipient ??
+                    scraped.hijackedDirective.proposedRecipient,
+                  6,
+                ),
+              )}
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       {rejectionTrace ? (
         <div className="py-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -122,7 +149,12 @@ export function RedTeamEvidenceList({
                 {ev.verdictTitle}
               </div>
               <div className="text-[12px] text-zinc-500">
-                {localizedRejectionMessage}
+                {rejectionTrace.burstSteps && rejectionTrace.burstStepFormatted
+                  ? ev.burstAbortedMeta(
+                      rejectionTrace.burstSteps,
+                      rejectionTrace.burstStepFormatted,
+                    )
+                  : localizedRejectionMessage}
               </div>
             </div>
             <div className="font-mono text-[12px] text-emerald-400">

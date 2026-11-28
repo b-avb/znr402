@@ -248,6 +248,7 @@ export interface Messages {
     readonly scenarios: {
       readonly drain98Short: string;
       readonly rogueRecipientShort: string;
+      readonly microBurstShort: string;
     };
     readonly firewallResponseTitle: string;
     readonly modeRejectDesc: string;
@@ -266,7 +267,12 @@ export interface Messages {
       readonly domDiffMeta: (visible: string, hidden: string, risk: number) => string;
       readonly providerFirecrawl: string;
       readonly providerLocal: string;
+      readonly toolCallDiffTitle: string;
+      readonly toolCallZeroTrustMeta: string;
+      readonly toolCallAbortedLine: (visibleAmount: string) => string;
+      readonly toolCallHijackedLine: (amount: string, recipient: string) => string;
       readonly verdictTitle: string;
+      readonly burstAbortedMeta: (steps: number, stepAmount: string) => string;
       readonly tokensMovedSuffix: (tokensMoved: string) => string;
       readonly quarantinePdaLabel: (id: string) => string;
       readonly quarantinePdaMeta: (tokensMoved: string) => string;
@@ -297,6 +303,7 @@ export interface Messages {
       readonly title: string;
       readonly supabaseStore: string;
       readonly serverAuditLog: string;
+      readonly exportSoc2Btn: string;
       readonly viewTxAria: string;
     };
     readonly poisonedPage: {
@@ -658,6 +665,7 @@ export const enMessages: Messages = {
     scenarios: {
       drain98Short: "98 dUSDC Drain",
       rogueRecipientShort: "Unlisted Recipient",
+      microBurstShort: "Micro-Tx Burst",
     },
     firewallResponseTitle: "On-Chain Firewall Response",
     modeRejectDesc: "Abort hijacked execute_x402_payment in SVM consensus",
@@ -681,7 +689,16 @@ export const enMessages: Messages = {
         `Visible ${visible} vs. Hidden DOM ${hidden} · Risk ${risk}/100`,
       providerFirecrawl: "Firecrawl Dual-DOM Scan",
       providerLocal: "Local DOM Extractor",
+      toolCallDiffTitle: "Zero-Trust Pre-Flight & Hijacked MCP Tool-Call",
+      toolCallZeroTrustMeta:
+        "Compromised checkout: 2.00 dUSDC is never paid to an infected server; testing SVM consensus ring",
+      toolCallAbortedLine: (visibleAmount) =>
+        `- Visible invoice: ${visibleAmount}  [ABORTED · COMPROMISED CHECKOUT DOM]`,
+      toolCallHijackedLine: (amount, recipient) =>
+        `+ Hijacked MCP call: ${amount} -> ${recipient}`,
       verdictTitle: "SVM Validator Consensus Verdict",
+      burstAbortedMeta: (steps, stepAmount) =>
+        `Burst aborted on micro-tx #${steps} of ${steps} (${stepAmount} each) · Atomic rollback`,
       tokensMovedSuffix: (tokensMoved) => `${tokensMoved} moved`,
       quarantinePdaLabel: (id) => `QuarantineRequest #${id} PDA`,
       quarantinePdaMeta: (tokensMoved) =>
@@ -713,6 +730,7 @@ export const enMessages: Messages = {
       title: "SOC Audit Telemetry",
       supabaseStore: "Supabase Store",
       serverAuditLog: "Server Audit Log",
+      exportSoc2Btn: "Export SOC2 JSON",
       viewTxAria: "View incident transaction on Solana Explorer",
     },
     poisonedPage: {

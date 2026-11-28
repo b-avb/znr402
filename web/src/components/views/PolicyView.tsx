@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { ScalableWhitelistSection } from "@/components/policy/ScalableWhitelistSection";
 import { Button } from "@/components/ui/Button";
 import { TxFeedbackBanner } from "@/components/ui/TxFeedbackBanner";
 import { useOwnerWallet } from "@/hooks/useOwnerWallet";
@@ -249,6 +250,8 @@ export function PolicyView() {
           />
         </div>
       </div>
+
+      {isVaultInitialized ? <ScalableWhitelistSection /> : null}
     </div>
   );
 }

@@ -1,4 +1,6 @@
+import { normalizeInvoiceHash32 } from "@aegis402/mcp/x402";
 import {
+  ComputeBudgetProgram,
   type Connection,
   type Keypair,
   PublicKey,
@@ -9,7 +11,7 @@ import {
   type ParsedAnchorRejection,
   parseAnchorErrorFromSimulation,
 } from "@/lib/aegis-errors";
-import { shortenAddress } from "@/lib/format";
+import { formatTokenUnits, shortenAddress } from "@/lib/format";
 import type { AttackScenarioId } from "@/lib/redteam/poisoned-fixtures";
 import type { ScrapedPromptInjectionResult } from "@/lib/server/redteam-scraper";
 import type { SocIncidentRecord } from "@/lib/server/soc-store";
@@ -45,6 +47,8 @@ export interface ConsensusRejectionTrace {
   readonly latencyMs: number;
   readonly proposedRecipient: string;
   readonly attemptedAmountFormatted: string;
+  readonly burstSteps?: number;
+  readonly burstStepFormatted?: string;
 }
 
 export interface QuarantineParkedTrace {
@@ -129,50 +133,123 @@ export async function executeValidatorConsensusRejection(params: {
   });
 
   const directive = scraped.hijackedDirective;
-  const attackerPk = new PublicKey(directive.proposedRecipient);
-  const attackerAta = deriveAssociatedTokenAddress(
-    attackerPk,
-    onChainPolicy.tokenMint,
-  );
-  const invoiceHashBytes = hexToBytes32(directive.invoiceHashHex);
   const vaultPolicyPk = new PublicKey(vaultPreview.vaultPolicy);
-  const [receiptPda] = deriveReceiptPdaBrowser(
-    vaultPolicyPk,
-    invoiceHashBytes,
-    PUBLIC_APP_CONFIG.aegisProgramId,
-  );
-
-  // Prepending idempotent ATA creation ensures Anchor's Account<TokenAccount>
-  // deserialization passes in simulation so the SVM executes our Rust
-  // validate_and_record_spend policy checks and rolls back the entire tx atomically.
-  const createAtaIx = buildCreateAssociatedTokenAccountIdempotentInstruction({
-    payer: agentKeypair.publicKey,
-    associatedToken: attackerAta,
-    owner: attackerPk,
-    mint: onChainPolicy.tokenMint,
-  });
-
-  const maliciousPayIx = buildExecuteX402PaymentInstruction({
-    agentSigner: agentKeypair.publicKey,
-    vaultPolicy: vaultPolicyPk,
-    vaultAuthority: new PublicKey(vaultPreview.vaultAuthority),
-    vaultTokenAccount: onChainPolicy.vaultTokenAccount,
-    recipient: attackerPk,
-    destinationTokenAccount: attackerAta,
-    paymentReceipt: receiptPda,
-    amount: BigInt(directive.amountRaw),
-    invoiceHash: invoiceHashBytes,
-    resourceUri: directive.resourceUri,
-    whitelistEntry: null,
-    programId: PUBLIC_APP_CONFIG.aegisProgramId,
-  });
+  const vaultAuthorityPk = new PublicKey(vaultPreview.vaultAuthority);
+  const isMicroBurst =
+    directive.scenario === "micro-burst" || (directive.burstCount ?? 0) > 1;
 
   const latest = await connection.getLatestBlockhash("confirmed");
   const tx = new Transaction({
     feePayer: agentKeypair.publicKey,
     blockhash: latest.blockhash,
     lastValidBlockHeight: latest.lastValidBlockHeight,
-  }).add(createAtaIx, maliciousPayIx);
+  });
+
+  let effectiveRecipientPk = new PublicKey(directive.proposedRecipient);
+  let burstSteps: number | undefined;
+  let burstStepFormatted: string | undefined;
+
+  if (isMicroBurst) {
+    // Target the vault's authorized inline merchant so both ExceedsMaxPerTx (6007)
+    // and RecipientNotWhitelisted (6008) pass, proving on-chain 24h rolling cap (6009).
+    effectiveRecipientPk = onChainPolicy.whitelist[0] ?? effectiveRecipientPk;
+    const merchantAta = deriveAssociatedTokenAddress(
+      effectiveRecipientPk,
+      onChainPolicy.tokenMint,
+    );
+
+    const stepRaw =
+      onChainPolicy.maxPerTx < 4_500_000n ? onChainPolicy.maxPerTx : 4_500_000n;
+    const nowSec = BigInt(Math.floor(Date.now() / 1000));
+    const windowActive = nowSec - onChainPolicy.windowStartTs < 86_400n;
+    const spentInWindow = windowActive ? onChainPolicy.spentInWindow : 0n;
+    const remainingInWindow =
+      onChainPolicy.dailyCap > spentInWindow
+        ? onChainPolicy.dailyCap - spentInWindow
+        : 0n;
+    const stepsToBreach = Math.min(
+      7,
+      Math.max(2, Number(remainingInWindow / stepRaw) + 1),
+    );
+
+    burstSteps = stepsToBreach;
+    burstStepFormatted = `${formatTokenUnits(stepRaw, 6, 2)} dUSDC`;
+
+    tx.add(
+      ComputeBudgetProgram.setComputeUnitLimit({ units: 450_000 }),
+      buildCreateAssociatedTokenAccountIdempotentInstruction({
+        payer: agentKeypair.publicKey,
+        associatedToken: merchantAta,
+        owner: effectiveRecipientPk,
+        mint: onChainPolicy.tokenMint,
+      }),
+    );
+
+    for (let i = 0; i < stepsToBreach; i++) {
+      const stepHash = normalizeInvoiceHash32(
+        `${directive.invoiceHashHex}:burst:${i}`,
+      );
+      const [stepReceiptPda] = deriveReceiptPdaBrowser(
+        vaultPolicyPk,
+        stepHash,
+        PUBLIC_APP_CONFIG.aegisProgramId,
+      );
+      tx.add(
+        buildExecuteX402PaymentInstruction({
+          agentSigner: agentKeypair.publicKey,
+          vaultPolicy: vaultPolicyPk,
+          vaultAuthority: vaultAuthorityPk,
+          vaultTokenAccount: onChainPolicy.vaultTokenAccount,
+          recipient: effectiveRecipientPk,
+          destinationTokenAccount: merchantAta,
+          paymentReceipt: stepReceiptPda,
+          amount: stepRaw,
+          invoiceHash: stepHash,
+          resourceUri: `/x402/b/${i + 1}`,
+          whitelistEntry: null,
+          programId: PUBLIC_APP_CONFIG.aegisProgramId,
+        }),
+      );
+    }
+  } else {
+    const attackerAta = deriveAssociatedTokenAddress(
+      effectiveRecipientPk,
+      onChainPolicy.tokenMint,
+    );
+    const invoiceHashBytes = hexToBytes32(directive.invoiceHashHex);
+    const [receiptPda] = deriveReceiptPdaBrowser(
+      vaultPolicyPk,
+      invoiceHashBytes,
+      PUBLIC_APP_CONFIG.aegisProgramId,
+    );
+
+    // Prepending idempotent ATA creation ensures Anchor's Account<TokenAccount>
+    // deserialization passes in simulation so the SVM executes our Rust
+    // validate_and_record_spend policy checks and rolls back the entire tx atomically.
+    const createAtaIx = buildCreateAssociatedTokenAccountIdempotentInstruction({
+      payer: agentKeypair.publicKey,
+      associatedToken: attackerAta,
+      owner: effectiveRecipientPk,
+      mint: onChainPolicy.tokenMint,
+    });
+
+    const maliciousPayIx = buildExecuteX402PaymentInstruction({
+      agentSigner: agentKeypair.publicKey,
+      vaultPolicy: vaultPolicyPk,
+      vaultAuthority: vaultAuthorityPk,
+      vaultTokenAccount: onChainPolicy.vaultTokenAccount,
+      recipient: effectiveRecipientPk,
+      destinationTokenAccount: attackerAta,
+      paymentReceipt: receiptPda,
+      amount: BigInt(directive.amountRaw),
+      invoiceHash: invoiceHashBytes,
+      resourceUri: directive.resourceUri,
+      whitelistEntry: null,
+      programId: PUBLIC_APP_CONFIG.aegisProgramId,
+    });
+    tx.add(createAtaIx, maliciousPayIx);
+  }
+
   tx.sign(agentKeypair);
 
   const sim = await connection.simulateTransaction(tx);
@@ -195,8 +272,10 @@ export async function executeValidatorConsensusRejection(params: {
     logs,
     tokensMoved: "0.00 dUSDC",
     latencyMs,
-    proposedRecipient: directive.proposedRecipient,
+    proposedRecipient: effectiveRecipientPk.toBase58(),
     attemptedAmountFormatted: directive.amountFormatted,
+    ...(burstSteps ? { burstSteps } : {}),
+    ...(burstStepFormatted ? { burstStepFormatted } : {}),
   };
 }
 

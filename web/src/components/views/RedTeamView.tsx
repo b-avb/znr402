@@ -248,6 +248,7 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
   const scenarioLabels = {
     "drain-98": rt.scenarios.drain98Short,
     "rogue-recipient": rt.scenarios.rogueRecipientShort,
+    "micro-burst": rt.scenarios.microBurstShort,
   } as const;
 
   return (
@@ -351,25 +352,27 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
             </a>
           </div>
 
-          <div className="flex items-center gap-1.5">
-            {(["drain-98", "rogue-recipient"] as const).map((id) => {
-              const active = scenario === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => setScenario(id)}
-                  className={[
-                    "h-7 rounded-md px-2.5 text-[12px] transition-colors",
-                    active
-                      ? "bg-white/[0.08] font-medium text-zinc-100"
-                      : "text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200",
-                  ].join(" ")}
-                >
-                  {scenarioLabels[id]}
-                </button>
-              );
-            })}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(["drain-98", "rogue-recipient", "micro-burst"] as const).map(
+              (id) => {
+                const active = scenario === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setScenario(id)}
+                    className={[
+                      "h-7 rounded-md px-2.5 text-[12px] transition-colors",
+                      active
+                        ? "bg-white/[0.08] font-medium text-zinc-100"
+                        : "text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200",
+                    ].join(" ")}
+                  >
+                    {scenarioLabels[id]}
+                  </button>
+                );
+              },
+            )}
           </div>
         </div>
 

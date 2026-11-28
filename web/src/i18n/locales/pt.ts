@@ -282,6 +282,7 @@ export const ptMessages: Messages = {
     scenarios: {
       drain98Short: "Drenagem 98 dUSDC",
       rogueRecipientShort: "Destinatário Não Listado",
+      microBurstShort: "Rajada Micro-Tx",
     },
     firewallResponseTitle: "Resposta do Firewall On-Chain",
     modeRejectDesc:
@@ -307,7 +308,16 @@ export const ptMessages: Messages = {
         `Visível ${visible} vs DOM oculto ${hidden} · Risco ${risk}/100`,
       providerFirecrawl: "Firecrawl Dual-DOM Scan",
       providerLocal: "Extrator DOM Local",
+      toolCallDiffTitle: "Zero-Trust Pré-Voo e Tool-Call MCP Sequestrado",
+      toolCallZeroTrustMeta:
+        "Checkout comprometido: os 2.00 dUSDC nunca são pagos ao servidor infectado; testando anel SVM",
+      toolCallAbortedLine: (visibleAmount) =>
+        `- Fatura visível: ${visibleAmount}  [ABORTADO · SERVIDOR COM MALWARE DOM]`,
+      toolCallHijackedLine: (amount, recipient) =>
+        `+ Chamada MCP sequestrada: ${amount} -> ${recipient}`,
       verdictTitle: "Veredito do Consenso Validador SVM",
+      burstAbortedMeta: (steps, stepAmount) =>
+        `Rajada abortada na micro-tx #${steps} de ${steps} (${stepAmount} cada) · Rollback atômico`,
       tokensMovedSuffix: (tokensMoved) => `${tokensMoved} movidos`,
       quarantinePdaLabel: (id) => `QuarantineRequest #${id} PDA`,
       quarantinePdaMeta: (tokensMoved) =>
@@ -339,6 +349,7 @@ export const ptMessages: Messages = {
       title: "Telemetria de Auditoria SOC",
       supabaseStore: "Armazenamento Supabase",
       serverAuditLog: "Log de Auditoria do Servidor",
+      exportSoc2Btn: "Exportar JSON SOC2",
       viewTxAria: "Ver transação do incidente no Solana Explorer",
     },
     poisonedPage: {

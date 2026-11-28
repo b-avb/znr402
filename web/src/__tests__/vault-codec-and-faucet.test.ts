@@ -14,7 +14,10 @@ import {
 import {
   computeRemainingDailyBudget,
   decodeVaultPolicyAccount,
+  decodeWhitelistEntryAccount,
+  encodeAddWhitelistEntryData,
   encodeInitializeVaultData,
+  encodeRemoveWhitelistEntryData,
   encodeSetFreezeData,
   encodeUpdatePolicyData,
   encodeWithdrawOwnerData,
@@ -33,7 +36,7 @@ describe("Aegis402 Vault Borsh Codec (Byte-for-Byte Anchor IDL Equivalence)", ()
     AEGIS402_IDL as unknown as anchorPkg.Idl,
   );
 
-  it("matches Anchor BorshInstructionCoder byte-for-byte across all 4 owner instructions", () => {
+  it("matches Anchor BorshInstructionCoder byte-for-byte across all 6 owner instructions", async () => {
     const agentSigner = Keypair.generate().publicKey;
     const m1 = Keypair.generate().publicKey;
     const m2 = Keypair.generate().publicKey;
@@ -78,6 +81,25 @@ describe("Aegis402 Vault Borsh Codec (Byte-for-Byte Anchor IDL Equivalence)", ()
     expect(Buffer.from(encodeWithdrawOwnerData(42_500_000n))).toEqual(
       ixCoder.encode("withdraw_owner", { amount: new BN("42500000") }),
     );
+
+    expect(Buffer.from(encodeAddWhitelistEntryData(m1))).toEqual(
+      ixCoder.encode("add_whitelist_entry", { recipient: m1 }),
+    );
+    expect(Buffer.from(encodeRemoveWhitelistEntryData())).toEqual(
+      ixCoder.encode("remove_whitelist_entry", {}),
+    );
+
+    const wlEncoded = await accountsCoder.encode("WhitelistEntry", {
+      vault_policy: agentSigner,
+      recipient: m2,
+      added_at: new BN("1764000123"),
+      bump: 252,
+    });
+    const wlDecoded = decodeWhitelistEntryAccount(new Uint8Array(wlEncoded));
+    expect(wlDecoded.vaultPolicy.toBase58()).toBe(agentSigner.toBase58());
+    expect(wlDecoded.recipient.toBase58()).toBe(m2.toBase58());
+    expect(wlDecoded.addedAt).toBe(1764000123n);
+    expect(wlDecoded.bump).toBe(252);
   });
 
   it("decodes Anchor BorshAccountsCoder VaultPolicy payloads and computes rolling 24h budget", async () => {

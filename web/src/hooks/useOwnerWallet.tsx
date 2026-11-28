@@ -90,6 +90,20 @@ export function OwnerSessionProvider({ children }: OwnerSessionProviderProps) {
     if (pollar.isAuthenticated && pollarPublicKey) {
       const isExternalPollar =
         pollar.solanaWalletInfo?.custody === "external";
+      // If Pollar is in embedded mode (email/Google/passkey) and the operator
+      // also linked a local Policy Co-Signer, keep Pollar authenticated for
+      // native Pollar Solana sendPayment + Ramp while allowing Anchor tx signing.
+      if (!isExternalPollar && sandboxKeypair) {
+        return {
+          connected: true,
+          verified: true,
+          publicKey: sandboxKeypair.publicKey,
+          address: sandboxKeypair.publicKey.toBase58(),
+          authSource: "devnet-sandbox" as OwnerAuthSource,
+          providerLabel: `${ws.pollarEmbedded} + Signer`,
+          canSignAnchorTransactions: true,
+        };
+      }
       return {
         connected: true,
         verified: pollar.verified,
@@ -237,12 +251,9 @@ export function OwnerSessionProvider({ children }: OwnerSessionProviderProps) {
         // Ignore adapter disconnect errors when switching to Sandbox Signer.
       });
     }
-    if (pollar.isAuthenticated) {
-      pollar.logout();
-    }
     const kp = activateSandboxOwnerKeypair();
     setSandboxKeypair(kp);
-  }, [walletAdapter, pollar]);
+  }, [walletAdapter]);
 
   const openPollarRamp = useCallback(() => {
     pollar.openRampModal();

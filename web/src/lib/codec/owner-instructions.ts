@@ -267,3 +267,62 @@ export function buildWithdrawOwnerInstruction(params: {
     data: Buffer.from(encodeWithdrawOwnerData(params.amount)),
   });
 }
+
+const IX_ADD_WHITELIST_ENTRY = new Uint8Array([
+  150, 200, 2, 55, 226, 43, 50, 203,
+]);
+const IX_REMOVE_WHITELIST_ENTRY = new Uint8Array([
+  134, 164, 192, 96, 65, 236, 254, 209,
+]);
+
+export function encodeAddWhitelistEntryData(recipient: PublicKey): Uint8Array {
+  if (recipient.equals(PublicKey.default)) {
+    throw new Error("Allowlist cannot include the default zero address.");
+  }
+  const out = new Uint8Array(8 + 32);
+  out.set(IX_ADD_WHITELIST_ENTRY, 0);
+  out.set(recipient.toBytes(), 8);
+  return out;
+}
+
+export function encodeRemoveWhitelistEntryData(): Uint8Array {
+  return new Uint8Array(IX_REMOVE_WHITELIST_ENTRY);
+}
+
+export function buildAddWhitelistEntryInstruction(params: {
+  owner: PublicKey;
+  vaultPolicy: PublicKey;
+  whitelistEntry: PublicKey;
+  recipient: PublicKey;
+  programId?: PublicKey;
+}): TransactionInstruction {
+  const programId = params.programId ?? AEGIS402_PROGRAM_ID;
+  return new TransactionInstruction({
+    programId,
+    keys: [
+      { pubkey: params.owner, isSigner: true, isWritable: true },
+      { pubkey: params.vaultPolicy, isSigner: false, isWritable: false },
+      { pubkey: params.whitelistEntry, isSigner: false, isWritable: true },
+      { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+    ],
+    data: Buffer.from(encodeAddWhitelistEntryData(params.recipient)),
+  });
+}
+
+export function buildRemoveWhitelistEntryInstruction(params: {
+  owner: PublicKey;
+  vaultPolicy: PublicKey;
+  whitelistEntry: PublicKey;
+  programId?: PublicKey;
+}): TransactionInstruction {
+  const programId = params.programId ?? AEGIS402_PROGRAM_ID;
+  return new TransactionInstruction({
+    programId,
+    keys: [
+      { pubkey: params.owner, isSigner: true, isWritable: true },
+      { pubkey: params.vaultPolicy, isSigner: false, isWritable: false },
+      { pubkey: params.whitelistEntry, isSigner: false, isWritable: true },
+    ],
+    data: Buffer.from(encodeRemoveWhitelistEntryData()),
+  });
+}
