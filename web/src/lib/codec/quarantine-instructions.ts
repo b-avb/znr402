@@ -151,13 +151,20 @@ export function buildResolveQuarantineInstruction(params: {
     freezeAgentOnReject: params.freezeAgentOnReject,
   });
 
-  const resolvedReceipt =
-    params.paymentReceipt ??
-    deriveReceiptPdaBrowser(
+  let resolvedReceipt: PublicKey;
+  if (params.paymentReceipt) {
+    resolvedReceipt = params.paymentReceipt;
+  } else if (params.invoiceHash) {
+    resolvedReceipt = deriveReceiptPdaBrowser(
       params.vaultPolicy,
-      params.invoiceHash ?? new Uint8Array(32),
+      params.invoiceHash,
       programId,
     )[0];
+  } else {
+    throw new Error(
+      "buildResolveQuarantineInstruction requires either paymentReceipt or invoiceHash.",
+    );
+  }
 
   const keys: AccountMeta[] = [
     { pubkey: params.owner, isSigner: true, isWritable: true },

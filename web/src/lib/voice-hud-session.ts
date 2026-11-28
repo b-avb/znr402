@@ -1,3 +1,5 @@
+import { getMessages } from "@/i18n";
+
 export interface VoiceAudioTelemetryFrame {
   /** Normalized RMS amplitude in [0, 1] */
   readonly rms: number;
@@ -43,10 +45,11 @@ export async function startInteractiveVoiceSession(params?: {
   readonly onAutoVadComplete?: () => void;
 }): Promise<InteractiveVoiceSessionHandle> {
   const locale = params?.locale ?? "en";
+  const hudErrors = getMessages(locale).redteam.voiceHud;
   const maxDurationMs = params?.maxDurationMs ?? DEFAULT_MAX_DURATION_MS;
 
   if (typeof window === "undefined" || typeof navigator === "undefined") {
-    throw new Error("Microphone capture is only available in browser sessions.");
+    throw new Error(hudErrors.errBrowserOnly);
   }
 
   let recognitionTranscript = "";
@@ -93,9 +96,7 @@ export async function startInteractiveVoiceSession(params?: {
   };
 
   if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
-    throw new Error(
-      "Microphone capture (MediaRecorder) is unavailable in this browser.",
-    );
+    throw new Error(hudErrors.errMediaRecorderUnavailable);
   }
 
   let stream: MediaStream;
@@ -115,9 +116,7 @@ export async function startInteractiveVoiceSession(params?: {
       errName === "SecurityError" ||
       /permission\s*denied|not\s*allowed/i.test(rawMsg)
     ) {
-      throw new Error(
-        "Microphone access blocked by browser. Allow Microphone in the URL bar site settings and reload the page.",
-      );
+      throw new Error(hudErrors.errMicBlocked);
     }
     throw err instanceof Error ? err : new Error(rawMsg);
   }

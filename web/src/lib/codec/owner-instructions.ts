@@ -320,7 +320,7 @@ export function buildRemoveWhitelistEntryInstruction(params: {
     programId,
     keys: [
       { pubkey: params.owner, isSigner: true, isWritable: true },
-      { pubkey: params.vaultPolicy, isSigner: false, isWritable: false },
+      { pubkey: params.vaultPolicy, isSigner: false, isWritable: true },
       { pubkey: params.whitelistEntry, isSigner: false, isWritable: true },
     ],
     data: Buffer.from(encodeRemoveWhitelistEntryData()),

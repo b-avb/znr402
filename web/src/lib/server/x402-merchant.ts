@@ -5,6 +5,7 @@ import {
 import { Connection, PublicKey } from "@solana/web3.js";
 import type { NextResponse } from "next/server";
 import { PUBLIC_APP_CONFIG } from "@/config/env";
+import { createRateLimitedRpcFetch } from "@/lib/rpc-resilience";
 import {
   type FaucetRuntimeAssets,
   ensureFaucetAssetsOnChain,
@@ -115,7 +116,11 @@ export async function handleAlphaFeedRequest(
 
   const connection =
     deps.connection ??
-    new Connection(getServerSolanaRpcUrl(deps.envOverride), "confirmed");
+    new Connection(getServerSolanaRpcUrl(deps.envOverride), {
+      commitment: "confirmed",
+      fetch: createRateLimitedRpcFetch(),
+      disableRetryOnRateLimit: true,
+    });
   const programId = deps.programId ?? PUBLIC_APP_CONFIG.aegisProgramId;
   const nowSec = Math.floor(deps.nowSec ? deps.nowSec() : Date.now() / 1000);
   const replayStore = deps.replayStore ?? createGlobalReplayStore();
@@ -132,6 +137,7 @@ export async function handleAlphaFeedRequest(
           code: "CHALLENGE_PREP_FAILED",
         },
         503,
+        { "Retry-After": "1" },
       );
     }
 
@@ -364,6 +370,7 @@ export async function handleAlphaFeedRequest(
         code: "RPC_VERIFICATION_FAILED",
       },
       503,
+      { "Retry-After": "1" },
     );
   } finally {
     if (!redeemed) {

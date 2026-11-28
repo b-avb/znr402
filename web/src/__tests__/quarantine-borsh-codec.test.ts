@@ -210,6 +210,21 @@ describe("ZNR402 Quarantine Borsh Codec vs Anchor IDL", () => {
     });
     expect(browserCloseIx.data).toEqual(anchorCloseIx.data);
     expect(browserCloseIx.keys).toEqual(anchorCloseIx.keys);
+
+    // W-03: omitting both paymentReceipt and invoiceHash throws explicitly
+    expect(() =>
+      buildResolveQuarantineInstruction({
+        owner,
+        vaultPolicy: derived.vaultPolicy,
+        vaultAuthority: derived.vaultAuthority,
+        vaultTokenAccount: derived.vaultTokenAccount,
+        quarantineRequest: browserQpda,
+        destinationTokenAccount,
+        approve: false,
+        freezeAgentOnReject: false,
+        programId: AEGIS402_PROGRAM_ID,
+      }),
+    ).toThrow(/paymentReceipt or invoiceHash/i);
   });
 
   it("decodes Pending, Approved, and Rejected QuarantineRequest accounts including 270-byte SPACE-padded buffers", async () => {

@@ -53,7 +53,16 @@ export interface SocIncidentRecord {
   readonly summary: string;
 }
 
-const memoryIncidentsByVault = new Map<string, SocIncidentRecord[]>();
+const globalForSocStore = globalThis as typeof globalThis & {
+  __znr402SocIncidentsByVault?: Map<string, SocIncidentRecord[]>;
+};
+
+const memoryIncidentsByVault: Map<string, SocIncidentRecord[]> =
+  globalForSocStore.__znr402SocIncidentsByVault ??
+  (globalForSocStore.__znr402SocIncidentsByVault = new Map<
+    string,
+    SocIncidentRecord[]
+  >());
 
 function storeIncidentInVaultPartition(incident: SocIncidentRecord): void {
   const existing = memoryIncidentsByVault.get(incident.vaultPolicy) ?? [];

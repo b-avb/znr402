@@ -651,6 +651,8 @@ describe("Znr402Client & M2 SDK Security Hardening", () => {
       [6024, "InvalidQuarantineRequestId"],
       [6025, "QuarantineNotResolved"],
       [6026, "WhitelistVaultMismatch"],
+      [6027, "InvoiceAlreadySettled"],
+      [6028, "InvalidQuarantineReason"],
     ];
 
     for (const [code, name] of expectedErrors) {
@@ -787,6 +789,412 @@ describe("Znr402Client & M2 SDK Security Hardening", () => {
       expect(result.settlement?.recipient).toBe(pdaMerchant.publicKey.toBase58());
     } finally {
       await pdaServer.close();
+    }
+  });
+
+  it("rejects mid-stream 200 and 402 stalls with REQUEST_TIMEOUT instead of returning empty/partial body (MCP-H1)", async () => {
+    const stallSrv = http.createServer((req, res) => {
+      if (req.url === "/stall-200") {
+        res.writeHead(200, { "content-type": "text/plain" });
+        res.write("partial-chunk");
+        // Intentionally never call res.end()
+        return;
+      }
+      if (req.url === "/stall-402") {
+        res.writeHead(402, { "content-type": "application/json" });
+        res.write('{"amount":"2000000"');
+        // Intentionally never call res.end()
+        return;
+      }
+    });
+    await new Promise<void>((r) => stallSrv.listen(0, "127.0.0.1", () => r()));
+    const port = (stallSrv.address() as { port: number }).port;
+
+    try {
+      const { client } = createFreshClient({
+        allowPrivateHosts: true,
+        timeoutMs: 120,
+      });
+
+      await expect(
+        client.fetchWithZnr402(`http://127.0.0.1:${port}/stall-200`),
+      ).rejects.toMatchObject({ code: "REQUEST_TIMEOUT" });
+
+      await expect(
+        client.fetchWithZnr402(`http://127.0.0.1:${port}/stall-402`),
+      ).rejects.toMatchObject({ code: "REQUEST_TIMEOUT" });
+    } finally {
+      stallSrv.closeAllConnections?.();
+      await new Promise<void>((r) => stallSrv.close(() => r()));
+    }
+  });
+
+  it("blocks ::ffff:0:0:0/96, fec0::/10, 100::/64, multi-dot localhost, DNS timeout fail-closed, custom fetchImpl DNS SSRF, and DNS rebinding (MCP-H2, MCP-M1)", async () => {
+    const dns = await import("node:dns/promises");
+    const { vi } = await import("vitest");
+    const {
+      executePinnedFetch,
+      isPublicIpAddress,
+      validateTargetHttpUrlWithRecords,
+    } = await import("../src/security.js");
+
+    // MCP-M1: IPv6 bypass ranges & multi-dot hostnames
+    expect(isPublicIpAddress("::ffff:0:127.0.0.1")).toBe(false);
+    expect(isPublicIpAddress("::ffff:0:10.0.0.1")).toBe(false);
+    expect(isPublicIpAddress("fec0::1")).toBe(false);
+    expect(isPublicIpAddress("100::1")).toBe(false);
+    expect(isPublicIpAddress("93.184.216.34")).toBe(true);
+
+    for (const multiDot of [
+      "http://localhost../admin",
+      "https://metadata.google.internal.../computeMetadata",
+      "https://[::ffff:0:127.0.0.1]/admin",
+      "https://[fec0::1]/admin",
+      "https://[100::1]/discard",
+    ]) {
+      await expect(
+        validateTargetHttpUrl(multiDot, { allowPrivateHosts: false }),
+      ).rejects.toMatchObject({ code: "SSRF_BLOCKED" });
+    }
+
+    // MCP-H2a: DNS lookup timeout fails CLOSED
+    const lookupSpy = vi
+      .spyOn(dns.default, "lookup")
+      .mockImplementation((() => new Promise(() => {})) as never);
+    try {
+      await expect(
+        validateTargetHttpUrl("https://slow-dns.example/path", {
+          allowPrivateHosts: false,
+          dnsTimeoutMs: 40,
+        }),
+      ).rejects.toMatchObject({ code: "REQUEST_TIMEOUT" });
+    } finally {
+      lookupSpy.mockRestore();
+    }
+
+    // MCP-H2b: Custom fetchImpl MUST NOT bypass DNS SSRF validation
+    const privateLookupSpy = vi
+      .spyOn(dns.default, "lookup")
+      .mockResolvedValue([{ address: "127.0.0.1", family: 4 }] as never);
+    let customFetchCalled = false;
+    try {
+      const { derived } = createFreshClient({ allowPrivateHosts: false });
+      const customClient = new Znr402Client({
+        vaultPolicy: derived.vaultPolicy,
+        agentKeypair: agent,
+        programAdapter: adapter,
+        allowPrivateHosts: false,
+        fetchImpl: async () => {
+          customFetchCalled = true;
+          return new Response("should-never-run");
+        },
+      });
+      await expect(
+        customClient.fetchWithZnr402("https://rebind-check.example/api"),
+      ).rejects.toMatchObject({ code: "SSRF_BLOCKED" });
+      expect(customFetchCalled).toBe(false);
+    } finally {
+      privateLookupSpy.mockRestore();
+    }
+
+    // MCP-H2c: validateTargetHttpUrlWithRecords pins resolved IP and executePinnedFetch enforces public IP at lookup layer
+    const rebindSpy = vi
+      .spyOn(dns.default, "lookup")
+      .mockResolvedValueOnce([{ address: "93.184.216.34", family: 4 }] as never)
+      .mockResolvedValueOnce([{ address: "127.0.0.1", family: 4 }] as never);
+    try {
+      const resolved = await validateTargetHttpUrlWithRecords(
+        "https://pinned-host.example/resource",
+        { allowPrivateHosts: false },
+      );
+      expect(resolved.resolvedAddresses).toEqual([
+        { address: "93.184.216.34", family: 4 },
+      ]);
+      // Even if a tampered target carries a private IP into executePinnedFetch, pinnedLookup blocks with SSRF_BLOCKED
+      await expect(
+        executePinnedFetch(
+          {
+            url: new URL("http://pinned-host.example/resource"),
+            resolvedAddresses: [{ address: "127.0.0.1", family: 4 }],
+          },
+          { method: "GET" },
+        ),
+      ).rejects.toMatchObject({ code: "SSRF_BLOCKED" });
+    } finally {
+      rebindSpy.mockRestore();
+    }
+  });
+
+  it("handles exhausted quarantine retries cleanly (MCP-M2), trims leading whitespace before truncation in autoQuarantine (MCP-M3), and pre-checks recipient (MCP-L2)", async () => {
+    const { client, derived } = createFreshClient({
+      defaultMode: "auto-quarantine",
+    });
+
+    // MCP-M3: 140 leading spaces + valid text must quarantine cleanly without INVALID_REASON
+    const spacePadded = await client.fetchWithZnr402(
+      `${server.baseUrl}/poisoned-drain`,
+      undefined,
+      {
+        autoQuarantine: true,
+        quarantineReason: `${" ".repeat(140)}High-value vendor invoice`,
+      },
+    );
+    expect(spacePadded.outcome).toBe("quarantined");
+    expect(spacePadded.quarantine?.reason).toBe("High-value vendor invoice");
+
+    // MCP-L2: requestQuarantineApproval pre-checks PublicKey.default, vaultPolicy, and vaultAuthority
+    const callsBefore = adapter.createQuarantineCallCount;
+    for (const badRecipient of [
+      PublicKey.default,
+      derived.vaultPolicy,
+      derived.vaultAuthority,
+    ]) {
+      await expect(
+        client.requestQuarantineApproval({
+          proposedRecipient: badRecipient,
+          amount: 1_000_000n,
+          reason: "Invalid recipient check",
+        }),
+      ).rejects.toMatchObject({ code: "INVALID_PUBKEY" });
+    }
+    expect(adapter.createQuarantineCallCount).toBe(callsBefore);
+
+    // MCP-M2: Exhausting MAX_QUARANTINE_ID_RETRIES due to concurrent PDA occupation never throws "TransactionFailed: undefined"
+    let syntheticCount = 0n;
+    const racingAdapter = {
+      programId: ZNR402_PROGRAM_ID,
+      fetchVaultPolicy: async () => {
+        const base = await adapter.fetchVaultPolicy(derived.vaultPolicy);
+        syntheticCount += 1n;
+        return { ...base, quarantineCount: syntheticCount };
+      },
+      getTokenBalance: (addr: PublicKey) => adapter.getTokenBalance(addr),
+      accountExists: async () => true,
+      executeX402Payment: (p: Parameters<MockZnrProgramAdapter["executeX402Payment"]>[0]) =>
+        adapter.executeX402Payment(p),
+      createQuarantineRequest: (p: Parameters<MockZnrProgramAdapter["createQuarantineRequest"]>[0]) =>
+        adapter.createQuarantineRequest(p),
+      rawSplTransferRedTeam: (p: Parameters<MockZnrProgramAdapter["rawSplTransferRedTeam"]>[0]) =>
+        adapter.rawSplTransferRedTeam(p),
+    };
+    const racingClient = new Znr402Client({
+      vaultPolicy: derived.vaultPolicy,
+      agentKeypair: agent,
+      programAdapter: racingAdapter,
+      allowPrivateHosts: true,
+    });
+    let raceErr: unknown;
+    try {
+      await racingClient.requestQuarantineApproval({
+        proposedRecipient: attacker.publicKey,
+        amount: 1_000_000n,
+        reason: "Race exhaustion test",
+      });
+    } catch (err: unknown) {
+      raceErr = err;
+    }
+    expect(raceErr).toBeInstanceOf(ZnrOnChainError);
+    expect((raceErr as ZnrOnChainError).errorCode).toBe("AccountAlreadyInUse");
+    expect((raceErr as ZnrOnChainError).message).not.toContain("undefined");
+  });
+
+  it("redacts 64B JSON keypairs, base58 private keys (keeping tx sigs), root query params, and err.cause recursively (MCP-L1)", async () => {
+    const { derived } = createFreshClient();
+    const secretKp = Keypair.generate();
+    const secretJson = JSON.stringify(Array.from(secretKp.secretKey));
+    const BASE58_ALPHABET =
+      "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+    const encodeB58 = (bytes: Uint8Array): string => {
+      let num = 0n;
+      for (const b of bytes) num = (num << 8n) + BigInt(b);
+      let out = "";
+      while (num > 0n) {
+        out = BASE58_ALPHABET[Number(num % 58n)]! + out;
+        num /= 58n;
+      }
+      for (const b of bytes) {
+        if (b === 0) out = `1${out}`;
+        else break;
+      }
+      return out;
+    };
+    const secretB58 = encodeB58(secretKp.secretKey);
+    const dummyTxSig = encodeB58(new Uint8Array(64).fill(7));
+
+    const leakedText = `Keypair=${secretJson} Priv=${secretB58} Sig=${dummyTxSig} Url=https://rpc.example.com?custom=SECRET_ROOT_VAL`;
+    const sanitized = redactSecrets(
+      leakedText,
+      "https://rpc.example.com?custom=SECRET_ROOT_VAL",
+    );
+    expect(sanitized).not.toContain(secretJson);
+    expect(sanitized).not.toContain(secretB58);
+    expect(sanitized).not.toContain("SECRET_ROOT_VAL");
+    expect(sanitized).toContain(dummyTxSig);
+
+    // executeSafeFetch redacts nested err.cause
+    const causeClient = new Znr402Client({
+      vaultPolicy: derived.vaultPolicy,
+      agentKeypair: agent,
+      programAdapter: adapter,
+      allowPrivateHosts: true,
+      rpcUrl: "https://rpc.example?api-key=RPC_CAUSE_SECRET",
+      fetchImpl: async () => {
+        throw Object.assign(new TypeError("fetch failed"), {
+          cause: new Error(
+            "connect ECONNREFUSED https://rpc.example?api-key=RPC_CAUSE_SECRET",
+          ),
+        });
+      },
+    });
+    let fetchErr: unknown;
+    try {
+      await causeClient.fetchWithZnr402(`${server.baseUrl}/free`);
+    } catch (err: unknown) {
+      fetchErr = err;
+    }
+    expect(fetchErr).toBeInstanceOf(Error);
+    const causeText = String(((fetchErr as Error).cause as Error | undefined)?.message ?? "");
+    expect(causeText).not.toContain("RPC_CAUSE_SECRET");
+  });
+
+  it("hardens AnchorZnrProgramAdapter whitelist checks (W-06), ATA pre-checks (MCP-L2), RPC error propagation & commitment (MCP-M4)", async () => {
+    const { AnchorZnrProgramAdapter } = await import("../src/anchor-adapter.js");
+    const { Connection } = await import("@solana/web3.js");
+    const { WHITELIST_ENTRY_DISCRIMINATOR, WHITELIST_ENTRY_SPACE } = await import(
+      "../src/types.js"
+    );
+
+    const ownerPk = Keypair.generate().publicKey;
+    const recipientPk = Keypair.generate().publicKey;
+    const vaultPolicyPk = Znr402Client.deriveVaultAddresses(
+      ownerPk,
+      "wl-check",
+    ).vaultPolicy;
+    const { address: wlPda, bump: wlBump } = Znr402Client.deriveWhitelistEntryPda(
+      vaultPolicyPk,
+      recipientPk,
+    );
+
+    const zeroPolicyBuf = Buffer.alloc(WHITELIST_ENTRY_SPACE, 0);
+    Buffer.from(WHITELIST_ENTRY_DISCRIMINATOR).copy(zeroPolicyBuf, 0);
+    zeroPolicyBuf[80] = wlBump;
+
+    const validBuf = Buffer.alloc(WHITELIST_ENTRY_SPACE, 0);
+    Buffer.from(WHITELIST_ENTRY_DISCRIMINATOR).copy(validBuf, 0);
+    vaultPolicyPk.toBuffer().copy(validBuf, 8);
+    recipientPk.toBuffer().copy(validBuf, 40);
+    validBuf[80] = wlBump;
+
+    const badBumpBuf = Buffer.from(validBuf);
+    badBumpBuf[80] = (wlBump + 1) & 0xff;
+
+    let currentAccData = zeroPolicyBuf;
+    let gpaMode: "unsupported" | "rate_limit" = "unsupported";
+
+    const fakeConn = {
+      rpcEndpoint: "http://127.0.0.1:8899",
+      commitment: "processed" as const,
+      getAccountInfo: async () => ({
+        owner: ZNR402_PROGRAM_ID,
+        data: currentAccData,
+        lamports: 1_000_000,
+        executable: false,
+      }),
+      getProgramAccounts: async () => {
+        if (gpaMode === "unsupported") {
+          throw Object.assign(new Error("Method not found: getProgramAccounts"), {
+            code: -32601,
+          });
+        }
+        throw new Error("429 Too Many Requests");
+      },
+    } as unknown as InstanceType<typeof Connection>;
+
+    const realAdapter = new AnchorZnrProgramAdapter({
+      connection: fakeConn,
+      programId: ZNR402_PROGRAM_ID,
+      payerHint: agent.publicKey,
+    });
+
+    // W-06: Zeroed vault_policy/recipient or wrong bump must return false
+    currentAccData = zeroPolicyBuf;
+    expect(
+      await realAdapter.hasValidWhitelistEntry(wlPda, vaultPolicyPk, recipientPk),
+    ).toBe(false);
+
+    currentAccData = badBumpBuf;
+    expect(
+      await realAdapter.hasValidWhitelistEntry(wlPda, vaultPolicyPk, recipientPk),
+    ).toBe(false);
+
+    currentAccData = validBuf;
+    expect(
+      await realAdapter.hasValidWhitelistEntry(wlPda, vaultPolicyPk, recipientPk),
+    ).toBe(true);
+
+    // MCP-M4: fetchWhitelistEntries swallows -32601 but rethrows 429
+    gpaMode = "unsupported";
+    expect(await realAdapter.fetchWhitelistEntries(vaultPolicyPk)).toEqual([]);
+    gpaMode = "rate_limit";
+    await expect(
+      realAdapter.fetchWhitelistEntries(vaultPolicyPk),
+    ).rejects.toMatchObject({ errorCode: "TransactionFailed" });
+
+    // MCP-M4: AnchorProvider enforces at least "confirmed" even when Connection is "processed"
+    expect(realAdapter.program.provider.opts.commitment).toBe("confirmed");
+
+    // MCP-L2: Non-canonical ATA rejected when createMissingAta: true
+    await expect(
+      realAdapter.executeX402Payment({
+        agentSigner: agent,
+        vaultPolicy: vaultPolicyPk,
+        vaultAuthority: Znr402Client.deriveVaultAddresses(ownerPk, "wl-check")
+          .vaultAuthority,
+        vaultTokenAccount: Keypair.generate().publicKey,
+        recipient: recipientPk,
+        destinationTokenAccount: Keypair.generate().publicKey,
+        paymentReceipt: Keypair.generate().publicKey,
+        amount: 1_000_000n,
+        invoiceHashBytes: new Uint8Array(32).fill(1),
+        resourceUri: "https://merchant.example/non-ata",
+        createMissingAta: true,
+        mint,
+      }),
+    ).rejects.toMatchObject({ code: "INVALID_PUBKEY" });
+  });
+
+  it("propagates AbortSignal and rpcTimeoutMs into Solana Connection fetch (MCP-M4)", async () => {
+    const rpcSrv = http.createServer((_req, _res) => {
+      // Intentionally stall RPC response
+    });
+    await new Promise<void>((r) => rpcSrv.listen(0, "127.0.0.1", () => r()));
+    const rpcPort = (rpcSrv.address() as { port: number }).port;
+
+    try {
+      const vaultPolicy = Znr402Client.deriveVaultAddresses(
+        owner.publicKey,
+        "rpc-timeout",
+      ).vaultPolicy;
+      const client = new Znr402Client({
+        rpcUrl: `http://127.0.0.1:${rpcPort}`,
+        vaultPolicy,
+        rpcTimeoutMs: 120,
+      });
+
+      await expect(client.getVaultStatus()).rejects.toMatchObject({
+        errorCode: "RpcTimeout",
+      });
+
+      const ac = new AbortController();
+      ac.abort();
+      await expect(
+        client.getVaultStatus(undefined, { signal: ac.signal }),
+      ).rejects.toMatchObject({ code: "REQUEST_TIMEOUT" });
+
+      await client.close();
+    } finally {
+      rpcSrv.closeAllConnections?.();
+      await new Promise<void>((r) => rpcSrv.close(() => r()));
     }
   });
 });

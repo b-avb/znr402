@@ -846,4 +846,80 @@ describe("Suite 06: F11-F14 Live MCP Stdio Server & All 3 Tools (Tiers 1 & 2)", 
       await mcp.close();
     }
   });
+
+  it("T2-46: space-padded quarantineReason, lowercase HTTP method, and ZNR402_VAULT_NAME empty fallback work end-to-end (MCP-M3, MCP-L4)", async () => {
+    const ctx = setupVault("t2-46");
+    merchantServer.setRoute("/api/x402/mcp-t2-46-drain", {
+      mode: "json-402",
+      amount: (50n * ONE_USDC).toString(),
+      recipient: ctx.attacker.toBase58(),
+      mint: ctx.mint.toBase58(),
+      invoiceHash: sha256Hex("inv-mcp-t2-46-drain"),
+    });
+    merchantServer.setRoute("/api/x402/mcp-t2-46-post", {
+      mode: "json-402",
+      amount: ONE_USDC.toString(),
+      recipient: ctx.merchant.toBase58(),
+      mint: ctx.mint.toBase58(),
+      invoiceHash: sha256Hex("inv-mcp-t2-46-post"),
+    });
+
+    const mcp = new McpStdioTestClient();
+    await mcp.connect({
+      SOLANA_RPC_URL: rpcUrl,
+      ZNR402_OWNER: ctx.owner.toBase58(),
+      ZNR402_VAULT_NAME: "",
+      AEGIS402_VAULT_NAME: "t2-46",
+      ZNR402_AGENT_KEYPAIR: ctx.env.AEGIS402_AGENT_KEYPAIR,
+    });
+    try {
+      const qOut = await mcp.callTool("pay_x402_url", {
+        url: merchantServer.urlFor("/api/x402/mcp-t2-46-drain"),
+        autoQuarantine: true,
+        quarantineReason: `${" ".repeat(140)}Space-padded valid reason`,
+      });
+      assert.equal(qOut.isError, false);
+      assert.equal(qOut.parsedJson?.outcome, "quarantined");
+      const q = qOut.parsedJson?.quarantine as { reason?: string } | undefined;
+      assert.equal(q?.reason, "Space-padded valid reason");
+
+      const postOut = await mcp.callTool("pay_x402_url", {
+        url: merchantServer.urlFor("/api/x402/mcp-t2-46-post"),
+        method: "post",
+        body: JSON.stringify({ check: "lowercase" }),
+      });
+      assert.equal(postOut.isError, false);
+      assert.equal(postOut.parsedJson?.outcome, "settled");
+      assert.equal(postOut.parsedJson?.httpStatus, 200);
+    } finally {
+      await mcp.close();
+    }
+  });
+
+  it("T2-47: request_quarantine_approval pre-checks PublicKey.default/vaultPolicy and rejects invalid recipients with 0 txs sent (MCP-L2, MCP-L5)", async () => {
+    const ctx = setupVault("t2-47");
+    const mcp = new McpStdioTestClient();
+    await mcp.connect(ctx.env);
+    try {
+      harness.resetTxCounters();
+      const defaultOut = await mcp.callTool("request_quarantine_approval", {
+        proposedRecipient: PublicKey.default.toBase58(),
+        amount: "1000000",
+        reason: "Default pubkey must fail locally",
+      });
+      assert.equal(defaultOut.isError, true);
+      assert.equal(defaultOut.parsedJson?.code, "INVALID_PUBKEY");
+
+      const selfOut = await mcp.callTool("request_quarantine_approval", {
+        proposedRecipient: ctx.seeded.vaultPolicy.toBase58(),
+        amount: "1000000",
+        reason: "Self vaultPolicy must fail locally",
+      });
+      assert.equal(selfOut.isError, true);
+      assert.equal(selfOut.parsedJson?.code, "INVALID_PUBKEY");
+      assert.equal(harness.getSubmittedTxCount(), 0);
+    } finally {
+      await mcp.close();
+    }
+  });
 });

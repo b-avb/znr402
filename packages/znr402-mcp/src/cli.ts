@@ -2,7 +2,7 @@
 import { redactSecrets } from "./security.js";
 
 const PACKAGE_VERSION = "0.1.0";
-const DEFAULT_EOF_DRAIN_TIMEOUT_MS = 2_500;
+const DEFAULT_EOF_DRAIN_TIMEOUT_MS = 15_000;
 
 function printHelp(): void {
   const helpText = [

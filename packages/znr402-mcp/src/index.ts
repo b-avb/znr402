@@ -31,13 +31,18 @@ export {
   truncateUtf8,
 } from "./pda.js";
 export {
+  executePinnedFetch,
   isPublicIpAddress,
   isPublicIpv4Octets,
   isSensitiveQueryParamKey,
   readResponseTextBounded,
   redactSecrets,
   safeStringify,
+  sanitizeErrorSecrets,
   validateTargetHttpUrl,
+  validateTargetHttpUrlWithRecords,
+  type ResolvedTargetAddress,
+  type ResolvedTargetHttpUrl,
 } from "./security.js";
 export {
   createAegis402McpServer,

@@ -5,8 +5,10 @@ import {
   TOKEN_PROGRAM_ID,
   createAssociatedTokenAccountIdempotentInstruction,
   createTransferInstruction,
+  getAssociatedTokenAddressSync,
 } from "@solana/spl-token";
 import {
+  type Commitment,
   Connection,
   Keypair,
   PublicKey,
@@ -22,6 +24,7 @@ import {
   WHITELIST_ENTRY_SPACE,
   ZNR402_PROGRAM_ID,
   ZnrOnChainError,
+  ZnrValidationError,
   type RawVaultPolicyAccount,
   type RedTeamVector,
   type Znr402ProgramAdapter,
@@ -436,6 +439,21 @@ export function parseSolanaError(
     });
   }
 
+  if (
+    typeof err === "object" &&
+    err !== null &&
+    ((err as { name?: unknown }).name === "TimeoutError" ||
+      (err as { name?: unknown }).name === "AbortError" ||
+      (err as { code?: unknown }).code === "ABORT_ERR")
+  ) {
+    return new ZnrOnChainError({
+      errorCode: "RpcTimeout",
+      message: message || "Solana RPC request timed out or was cancelled.",
+      logs,
+      vector,
+    });
+  }
+
   return new ZnrOnChainError({
     errorCode: "TransactionFailed",
     message,
@@ -581,13 +599,29 @@ function hasWhitelistEntryDiscriminator(data: Uint8Array | Buffer): boolean {
   return true;
 }
 
-function isAllZeroSlice(data: Uint8Array | Buffer, start: number, end: number): boolean {
-  for (let i = start; i < end; i++) {
-    if (data[i] !== 0) {
-      return false;
-    }
+function resolveSettlementCommitment(commitment?: Commitment): Commitment {
+  return commitment === "finalized" ? "finalized" : "confirmed";
+}
+
+function isRpcMethodUnsupportedError(err: unknown): boolean {
+  if (err === null || typeof err !== "object") {
+    return false;
   }
-  return true;
+  const errObj = err as { code?: unknown; message?: unknown };
+  if (errObj.code === -32601) {
+    return true;
+  }
+  const msg = extractRawErrorMessage(err);
+  if (
+    /\b429\b|too many requests|timed?\s*out|abort|econnrefused|enotfound|etimedout|fetch failed|network/i.test(
+      msg,
+    )
+  ) {
+    return false;
+  }
+  return /method not found|getprogramaccounts.*(?:disabled|unsupported|not available|not supported|not allowed)|-32601/i.test(
+    msg,
+  );
 }
 
 export class AnchorZnrProgramAdapter implements Znr402ProgramAdapter {
@@ -619,12 +653,15 @@ export class AnchorZnrProgramAdapter implements Znr402ProgramAdapter {
         ? toPublicKey(params.payerHint, "payerHint")
         : Keypair.generate().publicKey;
     const dummyWallet = createReadonlyWallet(payerHint);
+    const effectiveCommitment = resolveSettlementCommitment(
+      this.connection.commitment,
+    );
     const provider = new AnchorProviderCtor(
       this.connection,
       dummyWallet as never,
       {
-        commitment: this.connection.commitment ?? "confirmed",
-        preflightCommitment: this.connection.commitment ?? "confirmed",
+        commitment: effectiveCommitment,
+        preflightCommitment: effectiveCommitment,
       },
     );
 
@@ -731,24 +768,37 @@ export class AnchorZnrProgramAdapter implements Znr402ProgramAdapter {
         return false;
       }
 
+      const storedPolicy = new PublicKey(info.data.subarray(8, 40));
+      const storedRecipient = new PublicKey(info.data.subarray(40, 72));
       if (
-        expectedVaultPolicy !== undefined &&
-        !isAllZeroSlice(info.data, 8, 40)
+        storedPolicy.equals(PublicKey.default) ||
+        storedRecipient.equals(PublicKey.default)
       ) {
-        const storedPolicy = new PublicKey(info.data.subarray(8, 40));
+        return false;
+      }
+
+      if (expectedVaultPolicy !== undefined) {
         if (!storedPolicy.equals(toPublicKey(expectedVaultPolicy, "vaultPolicy"))) {
           return false;
         }
       }
 
-      if (
-        expectedRecipient !== undefined &&
-        !isAllZeroSlice(info.data, 40, 72)
-      ) {
-        const storedRecipient = new PublicKey(info.data.subarray(40, 72));
+      if (expectedRecipient !== undefined) {
         if (!storedRecipient.equals(toPublicKey(expectedRecipient, "recipient"))) {
           return false;
         }
+      }
+
+      const expectedPda = deriveWhitelistEntryPda(
+        storedPolicy,
+        storedRecipient,
+        this.programId,
+      );
+      if (!expectedPda.address.equals(addressPk)) {
+        return false;
+      }
+      if (info.data[80] !== expectedPda.bump) {
+        return false;
       }
 
       return true;
@@ -796,16 +846,19 @@ export class AnchorZnrProgramAdapter implements Znr402ProgramAdapter {
           vaultPolicyPk,
           recipient,
           this.programId,
-        ).address;
-        if (!expectedPda.equals(pubkey)) {
+        );
+        if (!expectedPda.address.equals(pubkey) || account.data[80] !== expectedPda.bump) {
           continue;
         }
         recipients.push(recipient);
       }
       return recipients;
-    } catch {
-      // Gracefully degrade when RPC provider disables getProgramAccounts.
-      return [];
+    } catch (err: unknown) {
+      if (isRpcMethodUnsupportedError(err)) {
+        // Gracefully degrade only when RPC provider disables getProgramAccounts.
+        return [];
+      }
+      throw parseSolanaError(err, undefined, this.rpcUrl);
     }
   }
 
@@ -853,6 +906,19 @@ export class AnchorZnrProgramAdapter implements Znr402ProgramAdapter {
 
       const preInstructions = [];
       if (params.createMissingAta && mint) {
+        const canonicalAta = getAssociatedTokenAddressSync(
+          mint,
+          recipient,
+          true,
+          TOKEN_PROGRAM_ID,
+          ASSOCIATED_TOKEN_PROGRAM_ID,
+        );
+        if (!destinationTokenAccount.equals(canonicalAta)) {
+          throw new ZnrValidationError(
+            "INVALID_PUBKEY",
+            `Cannot auto-create non-canonical destinationTokenAccount ${destinationTokenAccount.toBase58()}; expected ATA ${canonicalAta.toBase58()}.`,
+          );
+        }
         preInstructions.push(
           createAssociatedTokenAccountIdempotentInstruction(
             signer.publicKey,
@@ -869,6 +935,9 @@ export class AnchorZnrProgramAdapter implements Znr402ProgramAdapter {
       if (!executeMethod) {
         throw new Error("executeX402Payment instruction missing from IDL");
       }
+      const settlementCommitment = resolveSettlementCommitment(
+        this.connection.commitment,
+      );
       const signature = await executeMethod(
         new AnchorBN(params.amount.toString(10)),
         Array.from(params.invoiceHashBytes),
@@ -888,10 +957,16 @@ export class AnchorZnrProgramAdapter implements Znr402ProgramAdapter {
         })
         .preInstructions(preInstructions)
         .signers([signer])
-        .rpc();
+        .rpc({
+          commitment: settlementCommitment,
+          preflightCommitment: settlementCommitment,
+        });
 
       return { signature };
     } catch (err: unknown) {
+      if (err instanceof ZnrValidationError) {
+        throw err;
+      }
       throw parseSolanaError(err, "program", this.rpcUrl);
     }
   }
@@ -922,6 +997,9 @@ export class AnchorZnrProgramAdapter implements Znr402ProgramAdapter {
       if (!quarantineMethod) {
         throw new Error("createQuarantineRequest instruction missing from IDL");
       }
+      const settlementCommitment = resolveSettlementCommitment(
+        this.connection.commitment,
+      );
       const signature = await quarantineMethod(
         new AnchorBN(params.requestId.toString(10)),
         new AnchorBN(params.amount.toString(10)),
@@ -936,7 +1014,10 @@ export class AnchorZnrProgramAdapter implements Znr402ProgramAdapter {
           systemProgram: SystemProgram.programId,
         })
         .signers([signer])
-        .rpc();
+        .rpc({
+          commitment: settlementCommitment,
+          preflightCommitment: settlementCommitment,
+        });
 
       return { signature };
     } catch (err: unknown) {
@@ -968,11 +1049,14 @@ export class AnchorZnrProgramAdapter implements Znr402ProgramAdapter {
         params.amount,
       );
       const tx = new Transaction().add(ix);
+      const settlementCommitment = resolveSettlementCommitment(
+        this.connection.commitment,
+      );
       const signature = await sendAndConfirmTransaction(
         this.connection,
         tx,
         [signer],
-        { commitment: this.connection.commitment ?? "confirmed" },
+        { commitment: settlementCommitment },
       );
       return { signature };
     } catch (err: unknown) {

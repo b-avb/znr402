@@ -5,24 +5,6 @@ import { Button } from "@/components/ui/Button";
 import { useI18n } from "@/i18n";
 import { usePollarBridge } from "@/providers/PollarAuthBoundary";
 
-const POLLAR_FUND_COPY = {
-  en: {
-    btn: "Send to Vault via Pollar",
-    sending: "Opening Pollar…",
-    cancelled: "Pollar transfer cancelled or not completed.",
-  },
-  es: {
-    btn: "Enviar al PDA con Pollar",
-    sending: "Abriendo Pollar…",
-    cancelled: "Transferencia en Pollar cancelada o incompleta.",
-  },
-  pt: {
-    btn: "Enviar ao PDA via Pollar",
-    sending: "Abrindo Pollar…",
-    cancelled: "Transferência na Pollar cancelada ou incompleta.",
-  },
-} as const;
-
 export function PollarFundVaultButton({
   vaultTokenAccount,
   dusdcMint,
@@ -35,8 +17,8 @@ export function PollarFundVaultButton({
   readonly onSettled?: () => void;
 }) {
   const pollar = usePollarBridge();
-  const { locale } = useI18n();
-  const copy = POLLAR_FUND_COPY[locale];
+  const { m } = useI18n();
+  const copy = m.overview.pollarFund;
   const [sending, setSending] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
 

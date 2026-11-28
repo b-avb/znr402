@@ -55,7 +55,6 @@ export function OwnerSessionProvider({ children }: OwnerSessionProviderProps) {
   );
   const [balanceLoading, setBalanceLoading] = useState<boolean>(false);
   const [balanceError, setBalanceError] = useState<string | null>(null);
-  const [refreshNonce, setRefreshNonce] = useState<number>(0);
   const [isConnectModalOpen, setIsConnectModalOpen] = useState<boolean>(false);
   const [sandboxOverrideExternal, setSandboxOverrideExternal] =
     useState<boolean>(false);
@@ -214,7 +213,7 @@ export function OwnerSessionProvider({ children }: OwnerSessionProviderProps) {
         });
       }
     };
-  }, [connection, resolvedIdentity.publicKey, refreshNonce, ws.rpcUnreachable]);
+  }, [connection, resolvedIdentity.publicKey, ws.rpcUnreachable]);
 
   const vaultPreviewOutcome = useMemo(
     () =>
@@ -228,8 +227,18 @@ export function OwnerSessionProvider({ children }: OwnerSessionProviderProps) {
   );
 
   const refreshSolBalance = useCallback(async () => {
-    setRefreshNonce((prev) => prev + 1);
-  }, []);
+    const activePk = resolvedIdentity.publicKey;
+    if (!activePk) {
+      return;
+    }
+    try {
+      const lamports = await connection.getBalance(activePk, "confirmed");
+      setSolBalanceLamports(BigInt(lamports));
+      setBalanceError(null);
+    } catch (err: unknown) {
+      setBalanceError(err instanceof Error ? err.message : ws.rpcUnreachable);
+    }
+  }, [connection, resolvedIdentity.publicKey, ws.rpcUnreachable]);
 
   const openConnectModal = useCallback(() => {
     setIsConnectModalOpen(true);

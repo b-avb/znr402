@@ -87,11 +87,10 @@ export function FirewallGraphic() {
           fill="#131317"
           stroke="rgba(255,255,255,0.22)"
         />
+        <rect x="213" y="33" width="14" height="3" rx="0.7" fill="#34D399" />
         <path
-          d="M220 33L214.5 35.4V39.8C214.5 43.2 216.8 46.1 220 47C223.2 46.1 225.5 43.2 225.5 39.8V35.4L220 33Z"
-          stroke="#F4F4F5"
-          strokeWidth="1.25"
-          strokeLinejoin="round"
+          d="M227 37.9L217.725 44.025H227V47H213V44.025L222.275 37.9Z"
+          fill="#F4F4F5"
         />
         <text
           x="220"

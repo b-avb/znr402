@@ -28,6 +28,8 @@ export function PaymentsView({ onNavigate }: PaymentsViewProps) {
   } = useOwnerWallet();
 
   const {
+    faucetMeta,
+    faucetMetaLoading,
     sessionAgentAddress,
     vaultLoading,
     isVaultInitialized,
@@ -49,6 +51,7 @@ export function PaymentsView({ onNavigate }: PaymentsViewProps) {
 
   const activeVaultPolicy =
     vaultPreview?.vaultPolicy ?? "<YOUR_VAULT_POLICY_PDA>";
+  const faucetUnavailable = !faucetMetaLoading && !faucetMeta.configured;
 
   if (!connected) {
     return (
@@ -74,6 +77,7 @@ export function PaymentsView({ onNavigate }: PaymentsViewProps) {
         <McpIntegrationDisclosure
           activeVaultPolicy={activeVaultPolicy}
           onSessionKeyRotated={(pk) => syncSessionAgentAddress?.(pk)}
+          onNavigatePolicy={() => onNavigate("policy")}
         />
       </div>
     );
@@ -144,7 +148,7 @@ export function PaymentsView({ onNavigate }: PaymentsViewProps) {
             variant="primary"
             size="sm"
             loading={actionPending === "faucet"}
-            disabled={actionPending !== null}
+            disabled={actionPending !== null || faucetUnavailable}
             onClick={() => {
               void mintJudgeDusdc();
             }}
@@ -227,6 +231,15 @@ export function PaymentsView({ onNavigate }: PaymentsViewProps) {
         signature={trace?.signature ?? null}
       />
 
+      {readiness.blocker === "insufficient-funds" && faucetUnavailable ? (
+        <div
+          role="status"
+          className="mt-3 border-b border-white/[0.06] pb-3 text-[12px] text-zinc-400"
+        >
+          {m.overview.faucetDisabledNotice}
+        </div>
+      ) : null}
+
       <div className="mt-7 grid grid-cols-1 gap-6 border-y border-white/[0.06] py-6 sm:grid-cols-3">
         <div>
           <div className="text-[12px] text-zinc-500">
@@ -264,12 +277,14 @@ export function PaymentsView({ onNavigate }: PaymentsViewProps) {
 
       <OnChainReceiptsSection
         vaultPolicy={isVaultInitialized && vaultPreview ? vaultPreview.vaultPolicy : null}
+        totalSettled={onChainPolicy?.totalSettled ?? null}
         refreshTrigger={trace?.signature ?? null}
       />
 
       <McpIntegrationDisclosure
         activeVaultPolicy={activeVaultPolicy}
         onSessionKeyRotated={(pk) => syncSessionAgentAddress?.(pk)}
+        onNavigatePolicy={() => onNavigate("policy")}
       />
     </div>
   );

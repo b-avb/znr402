@@ -44,7 +44,8 @@
     "./package.json": "./package.json"
   },
   "bin": {
-    "znr402-mcp": "./dist/cli.js"
+    "znr402-mcp": "./dist/cli.js",
+    "aegis402-mcp": "./dist/cli.js"
   },
   "files": [
     "dist"

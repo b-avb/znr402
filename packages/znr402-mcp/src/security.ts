@@ -1,6 +1,15 @@
 import dns from "node:dns/promises";
+import http from "node:http";
+import https from "node:https";
 import net from "node:net";
+import { Keypair } from "@solana/web3.js";
 import { ZnrValidationError } from "./types.js";
+
+const BASE58_ALPHABET =
+  "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+const BASE58_64B_KEY_CANDIDATE_REGEX = /\b[1-9A-HJ-NP-Za-km-z]{80,95}\b/g;
+const JSON_64_BYTE_ARRAY_REGEX =
+  /\[\s*(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\s*,\s*){63}(?:25[0-5]|2[0-4]\d|1?\d?\d)\s*\]/g;
 
 const SECRET_QUERY_PARAM_REGEX =
   /([?&](?:api[-_]?key|token|access[-_]?token|refresh[-_]?token|id[-_]?token|auth|auth[-_]?token|authorization|key|secret|client[-_]?secret|sig|signature|password|passwd|pwd|jwt|session|session[-_]?id|bearer|x[-_]?api[-_]?key)=)([^&#\s"']+)/gi;
@@ -37,6 +46,48 @@ const SENSITIVE_QUERY_KEY_SET = new Set([
   "x-api-key",
   "x_api_key",
 ]);
+
+function decodeBase58Strict(encoded: string): Uint8Array | null {
+  if (encoded.length === 0) {
+    return null;
+  }
+  let leadingZeros = 0;
+  for (let i = 0; i < encoded.length && encoded[i] === "1"; i++) {
+    leadingZeros += 1;
+  }
+  let num = 0n;
+  for (let i = 0; i < encoded.length; i++) {
+    const idx = BASE58_ALPHABET.indexOf(encoded[i]!);
+    if (idx === -1) {
+      return null;
+    }
+    num = num * 58n + BigInt(idx);
+  }
+  const beBytes: number[] = [];
+  while (num > 0n) {
+    beBytes.push(Number(num & 0xffn));
+    num >>= 8n;
+  }
+  beBytes.reverse();
+  const out = new Uint8Array(leadingZeros + beBytes.length);
+  for (let i = 0; i < beBytes.length; i++) {
+    out[leadingZeros + i] = beBytes[i]!;
+  }
+  return out;
+}
+
+function isBase58SolanaPrivateKey(candidate: string): boolean {
+  const decoded = decodeBase58Strict(candidate);
+  if (!decoded || decoded.byteLength !== 64) {
+    return false;
+  }
+  try {
+    Keypair.fromSecretKey(decoded);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export function isSensitiveQueryParamKey(rawKey: string): boolean {
   let decoded = rawKey;
@@ -94,6 +145,18 @@ function replaceLiteralAll(
   return haystack.replace(new RegExp(escapeRegExp(needle), "g"), replacement);
 }
 
+const NON_SECRET_RPC_TOKENS = new Set([
+  "rpc",
+  "api",
+  "solana",
+  "devnet",
+  "testnet",
+  "mainnet",
+  "mainnet-beta",
+  "true",
+  "false",
+]);
+
 export function redactSecrets(text: string, rpcUrl?: string): string {
   if (!text) {
     return text;
@@ -104,8 +167,8 @@ export function redactSecrets(text: string, rpcUrl?: string): string {
   if (trimmedRpc && trimmedRpc.length > 0) {
     redacted = replaceLiteralAll(redacted, trimmedRpc, "[REDACTED_RPC_URL]");
 
-    // Extract userinfo, path, and query tokens even if rpcUrl has a malformed port (e.g. :badport)
-    const schemeMatch = /^(?:https?|wss?):\/\/([^/?#\s]+)(\/[^\s"']*)?$/i.exec(
+    // Extract userinfo, path, and query tokens even if rpcUrl has a malformed port or root ?query
+    const schemeMatch = /^(?:https?|wss?):\/\/([^/?#\s]+)([/?][^\s"']*)?$/i.exec(
       trimmedRpc,
     );
     if (schemeMatch) {
@@ -114,8 +177,14 @@ export function redactSecrets(text: string, rpcUrl?: string): string {
       if (atIdx > 0) {
         const userInfo = authority.slice(0, atIdx);
         redacted = replaceLiteralAll(redacted, userInfo, "[REDACTED]");
-        for (const part of userInfo.split(":")) {
-          if (part.length >= 4) {
+        const parts = userInfo.split(":");
+        for (let idx = 0; idx < parts.length; idx++) {
+          const part = parts[idx]!;
+          const minLen = idx > 0 ? 3 : 4;
+          if (
+            part.length >= minLen &&
+            !NON_SECRET_RPC_TOKENS.has(part.toLowerCase())
+          ) {
             redacted = replaceLiteralAll(redacted, part, "[REDACTED]");
           }
         }
@@ -123,16 +192,15 @@ export function redactSecrets(text: string, rpcUrl?: string): string {
 
       const pathAndQuery = schemeMatch[2] ?? "";
       if (pathAndQuery && pathAndQuery !== "/") {
-        redacted = replaceLiteralAll(redacted, pathAndQuery, "/[REDACTED]");
+        redacted = replaceLiteralAll(redacted, pathAndQuery, "[REDACTED]");
         const [rawPath = "", rawQuery = ""] = pathAndQuery.split("?", 2);
         if (rawPath && rawPath !== "/") {
           redacted = replaceLiteralAll(redacted, rawPath, "/[REDACTED]");
           for (const seg of rawPath.split("/")) {
             if (
-              seg.length >= 6 &&
+              seg.length >= 4 &&
               !/^v\d+$/i.test(seg) &&
-              seg.toLowerCase() !== "rpc" &&
-              seg.toLowerCase() !== "api"
+              !NON_SECRET_RPC_TOKENS.has(seg.toLowerCase())
             ) {
               redacted = replaceLiteralAll(redacted, seg, "[REDACTED]");
             }
@@ -140,9 +208,15 @@ export function redactSecrets(text: string, rpcUrl?: string): string {
         }
         if (rawQuery) {
           for (const pair of rawQuery.split("&")) {
+            if (pair.length >= 4) {
+              redacted = replaceLiteralAll(redacted, pair, "[REDACTED]");
+            }
             const eqIdx = pair.indexOf("=");
             const val = eqIdx >= 0 ? pair.slice(eqIdx + 1) : pair;
-            if (val.length >= 4) {
+            if (
+              val.length >= 3 &&
+              !NON_SECRET_RPC_TOKENS.has(val.toLowerCase())
+            ) {
               redacted = replaceLiteralAll(redacted, val, "[REDACTED]");
             }
           }
@@ -150,6 +224,14 @@ export function redactSecrets(text: string, rpcUrl?: string): string {
       }
     }
   }
+
+  // Redact 64-byte JSON secret key arrays
+  redacted = redacted.replace(JSON_64_BYTE_ARRAY_REGEX, "[REDACTED_KEYPAIR]");
+
+  // Redact base58-encoded 64-byte Ed25519 keypair secret keys (without matching tx signatures)
+  redacted = redacted.replace(BASE58_64B_KEY_CANDIDATE_REGEX, (candidate) =>
+    isBase58SolanaPrivateKey(candidate) ? "[REDACTED_KEYPAIR]" : candidate,
+  );
 
   // Strip userinfo from any embedded HTTP/WS URLs
   redacted = redacted.replace(
@@ -160,12 +242,15 @@ export function redactSecrets(text: string, rpcUrl?: string): string {
   // Redact sensitive query parameters anywhere in the text
   redacted = redacted.replace(SECRET_QUERY_PARAM_REGEX, "$1[REDACTED]");
 
-  // Redact non-root path/query segments on embedded HTTP/WS URLs in error messages
+  // Redact non-root path or root query segments on embedded HTTP/WS URLs in error messages
   redacted = redacted.replace(
-    /((?:https?|wss?):\/\/[^\s/"'<>]+)(\/[^\s"'<>]+)/gi,
+    /((?:https?|wss?):\/\/[^\s/"'<>?]+)((?:\/|\?)[^\s"'<>]+)/gi,
     (_full, origin: string, pathPart: string) => {
       if (pathPart === "/") {
         return `${origin}/`;
+      }
+      if (pathPart.startsWith("?")) {
+        return `${origin}?[REDACTED]`;
       }
       return `${origin}/[REDACTED]`;
     },
@@ -178,6 +263,54 @@ export function redactSecrets(text: string, rpcUrl?: string): string {
   );
 
   return redacted;
+}
+
+export function sanitizeErrorSecrets(
+  err: unknown,
+  rpcUrl?: string,
+  seen = new WeakSet<object>(),
+): unknown {
+  if (typeof err === "string") {
+    return redactSecrets(err, rpcUrl);
+  }
+  if (err === null || typeof err !== "object") {
+    return err;
+  }
+  if (seen.has(err)) {
+    return err;
+  }
+  seen.add(err);
+
+  if (err instanceof Error) {
+    const redactedMessage = redactSecrets(err.message, rpcUrl);
+    const hasCause = "cause" in err && err.cause !== undefined;
+    const sanitizedCause = hasCause
+      ? sanitizeErrorSecrets(err.cause, rpcUrl, seen)
+      : undefined;
+
+    if (
+      redactedMessage === err.message &&
+      (!hasCause || sanitizedCause === err.cause)
+    ) {
+      return err;
+    }
+
+    if (err instanceof ZnrValidationError) {
+      return new ZnrValidationError(err.code, redactedMessage);
+    }
+
+    const cloned = new Error(
+      redactedMessage,
+      hasCause ? { cause: sanitizedCause } : undefined,
+    );
+    cloned.name = err.name;
+    if ("code" in err && (err as { code?: unknown }).code !== undefined) {
+      (cloned as { code?: unknown }).code = (err as { code?: unknown }).code;
+    }
+    return cloned;
+  }
+
+  return err;
 }
 
 function parseIpv4Octets(ip: string): [number, number, number, number] | null {
@@ -345,8 +478,12 @@ export function isPublicIpAddress(ipLiteral: string): boolean {
     if ((h0 & 0xfe00) === 0xfc00) return false;
     // Link-local fe80::/10
     if ((h0 & 0xffc0) === 0xfe80) return false;
+    // Deprecated site-local fec0::/10
+    if ((h0 & 0xffc0) === 0xfec0) return false;
     // Multicast ff00::/8
     if ((h0 & 0xff00) === 0xff00) return false;
+    // Discard-only 100::/64
+    if (h0 === 0x0100 && h1 === 0 && h2 === 0 && h3 === 0) return false;
     // Documentation 2001:db8::/32
     if (h0 === 0x2001 && h1 === 0x0db8) return false;
 
@@ -358,6 +495,18 @@ export function isPublicIpAddress(ipLiteral: string): boolean {
       h3 === 0 &&
       h4 === 0 &&
       h5 === 0xffff
+    ) {
+      return checkEmbeddedIpv4Hextets(h6, h7);
+    }
+
+    // RFC 2765 IPv4-translated ::ffff:0:0:0/96
+    if (
+      h0 === 0 &&
+      h1 === 0 &&
+      h2 === 0 &&
+      h3 === 0 &&
+      h4 === 0xffff &&
+      h5 === 0
     ) {
       return checkEmbeddedIpv4Hextets(h6, h7);
     }
@@ -388,7 +537,7 @@ export function isPublicIpAddress(ipLiteral: string): boolean {
 }
 
 function isBlockedHostnameLabel(hostname: string): boolean {
-  const lower = hostname.toLowerCase().replace(/\.$/, "");
+  const lower = hostname.toLowerCase().replace(/\.+$/, "");
   if (
     lower === "localhost" ||
     lower.endsWith(".localhost") ||
@@ -402,10 +551,26 @@ function isBlockedHostnameLabel(hostname: string): boolean {
   return false;
 }
 
-export async function validateTargetHttpUrl(
+export interface ResolvedTargetAddress {
+  address: string;
+  family: 4 | 6;
+}
+
+export interface ResolvedTargetHttpUrl {
+  url: URL;
+  resolvedAddresses: ResolvedTargetAddress[];
+}
+
+const DEFAULT_DNS_LOOKUP_TIMEOUT_MS = 2_500;
+
+export async function validateTargetHttpUrlWithRecords(
   rawUrl: string,
-  options?: { allowPrivateHosts?: boolean; skipDnsLookup?: boolean },
-): Promise<URL> {
+  options?: {
+    allowPrivateHosts?: boolean;
+    skipDnsLookup?: boolean;
+    dnsTimeoutMs?: number;
+  },
+): Promise<ResolvedTargetHttpUrl> {
   if (typeof rawUrl !== "string" || rawUrl.trim().length === 0) {
     throw new ZnrValidationError(
       "INVALID_URL",
@@ -446,7 +611,7 @@ export async function validateTargetHttpUrl(
   }
 
   if (options?.allowPrivateHosts === true) {
-    return parsed;
+    return { url: parsed, resolvedAddresses: [] };
   }
 
   if (isBlockedHostnameLabel(hostname)) {
@@ -457,9 +622,10 @@ export async function validateTargetHttpUrl(
   }
 
   const unbracketed = hostname.replace(/^\[|\]$/g, "");
+  const ipVersion = net.isIP(unbracketed);
   if (
     hostname.startsWith("[") ||
-    net.isIP(unbracketed) !== 0 ||
+    ipVersion !== 0 ||
     unbracketed.includes("%")
   ) {
     if (!isPublicIpAddress(hostname)) {
@@ -468,34 +634,366 @@ export async function validateTargetHttpUrl(
         `Target IP "${hostname}" is blocked by SSRF policy (private, loopback, link-local, or reserved range).`,
       );
     }
-    return parsed;
+    const family: 4 | 6 = ipVersion === 6 || hostname.startsWith("[") ? 6 : 4;
+    return {
+      url: parsed,
+      resolvedAddresses: [{ address: unbracketed, family }],
+    };
   }
 
+  const resolvedAddresses: ResolvedTargetAddress[] = [];
   if (!options?.skipDnsLookup) {
+    const dnsTimeoutMs =
+      options?.dnsTimeoutMs !== undefined &&
+      Number.isFinite(options.dnsTimeoutMs) &&
+      options.dnsTimeoutMs > 0
+        ? Math.floor(options.dnsTimeoutMs)
+        : DEFAULT_DNS_LOOKUP_TIMEOUT_MS;
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const records = await Promise.race([
         dns.lookup(hostname, { all: true, verbatim: true }),
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), 2_500)),
-      ]);
-      if (Array.isArray(records)) {
-        for (const rec of records) {
-          if (!isPublicIpAddress(rec.address)) {
-            throw new ZnrValidationError(
-              "SSRF_BLOCKED",
-              `Target hostname "${hostname}" resolved to non-public IP "${rec.address}" (blocked by SSRF policy).`,
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => {
+            reject(
+              new ZnrValidationError(
+                "REQUEST_TIMEOUT",
+                `DNS lookup for "${hostname}" timed out after ${dnsTimeoutMs}ms (fail-closed SSRF policy).`,
+              ),
             );
-          }
+          }, dnsTimeoutMs);
+          timer.unref?.();
+        }),
+      ]);
+
+      for (const rec of records) {
+        if (!isPublicIpAddress(rec.address)) {
+          throw new ZnrValidationError(
+            "SSRF_BLOCKED",
+            `Target hostname "${hostname}" resolved to non-public IP "${rec.address}" (blocked by SSRF policy).`,
+          );
         }
+        resolvedAddresses.push({
+          address: rec.address,
+          family: rec.family === 6 ? 6 : 4,
+        });
       }
     } catch (err: unknown) {
       if (err instanceof ZnrValidationError) {
         throw err;
       }
       // Allow ENOTFOUND/EAI_AGAIN to reach fetchImpl naturally.
+    } finally {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+      }
     }
   }
 
-  return parsed;
+  return { url: parsed, resolvedAddresses };
+}
+
+export async function validateTargetHttpUrl(
+  rawUrl: string,
+  options?: {
+    allowPrivateHosts?: boolean;
+    skipDnsLookup?: boolean;
+    dnsTimeoutMs?: number;
+  },
+): Promise<URL> {
+  const result = await validateTargetHttpUrlWithRecords(rawUrl, options);
+  return result.url;
+}
+
+const NULL_BODY_STATUSES = new Set([204, 205, 304]);
+
+export async function executePinnedFetch(
+  target: ResolvedTargetHttpUrl,
+  init: RequestInit,
+  signal?: AbortSignal,
+): Promise<Response> {
+  if (signal?.aborted) {
+    throw new ZnrValidationError(
+      "REQUEST_TIMEOUT",
+      "HTTP request aborted due to timeout or cancellation.",
+    );
+  }
+
+  const parsed = target.url;
+  const method = (init.method ?? "GET").toUpperCase();
+  const headers = new Headers(init.headers);
+
+  let bodyBuffer: Buffer | undefined;
+  if (init.body !== undefined && init.body !== null) {
+    const bodyProbe = new Response(init.body);
+    bodyBuffer = Buffer.from(await bodyProbe.arrayBuffer());
+    const inferredContentType = bodyProbe.headers.get("content-type");
+    if (inferredContentType && !headers.has("content-type")) {
+      headers.set("content-type", inferredContentType);
+    }
+    if (!headers.has("content-length")) {
+      headers.set("content-length", String(bodyBuffer.byteLength));
+    }
+  }
+
+  const outgoingHeaders: Record<string, string> = {};
+  headers.forEach((value, key) => {
+    outgoingHeaders[key] = value;
+  });
+
+  const transport = parsed.protocol === "https:" ? https : http;
+
+  const pinnedLookup = (
+    hostname: string,
+    lookupOptions: unknown,
+    callback: (...args: unknown[]) => void,
+  ): void => {
+    const optsObj =
+      lookupOptions !== null && typeof lookupOptions === "object"
+        ? (lookupOptions as { all?: boolean; family?: number })
+        : {};
+    const wantAll = optsObj.all === true;
+    const requestedFamily =
+      optsObj.family === 4 || optsObj.family === 6 ? optsObj.family : undefined;
+
+    const deliver = (addresses: ResolvedTargetAddress[]) => {
+      for (const entry of addresses) {
+        if (!isPublicIpAddress(entry.address)) {
+          callback(
+            new ZnrValidationError(
+              "SSRF_BLOCKED",
+              `Target hostname "${hostname}" resolved to non-public IP "${entry.address}" (blocked by SSRF policy).`,
+            ),
+          );
+          return;
+        }
+      }
+      const filtered =
+        requestedFamily !== undefined
+          ? addresses.filter((entry) => entry.family === requestedFamily)
+          : addresses;
+      const effective = filtered.length > 0 ? filtered : addresses;
+      if (effective.length === 0) {
+        const err = Object.assign(
+          new Error(`getaddrinfo ENOTFOUND ${hostname}`),
+          { code: "ENOTFOUND", hostname },
+        );
+        callback(err);
+        return;
+      }
+      if (wantAll) {
+        callback(null, effective);
+      } else {
+        callback(null, effective[0]!.address, effective[0]!.family);
+      }
+    };
+
+    if (target.resolvedAddresses.length > 0) {
+      deliver(target.resolvedAddresses);
+      return;
+    }
+
+    const unbracketed = hostname.replace(/^\[|\]$/g, "");
+    const ipVer = net.isIP(unbracketed);
+    if (ipVer !== 0) {
+      deliver([{ address: unbracketed, family: ipVer === 6 ? 6 : 4 }]);
+      return;
+    }
+
+    dns
+      .lookup(hostname, { all: true, verbatim: true })
+      .then((records) => {
+        deliver(
+          records.map((r) => ({
+            address: r.address,
+            family: r.family === 6 ? 6 : 4,
+          })),
+        );
+      })
+      .catch((err: unknown) => {
+        callback(err);
+      });
+  };
+
+  return await new Promise<Response>((resolve, reject) => {
+    let settled = false;
+
+    const cleanupAbort = () => {
+      signal?.removeEventListener("abort", onAbort);
+    };
+
+    const fail = (err: unknown) => {
+      if (!settled) {
+        settled = true;
+        cleanupAbort();
+        reject(err);
+      }
+    };
+
+    const req = transport.request(
+      parsed,
+      {
+        method,
+        headers: outgoingHeaders,
+        agent: false,
+        lookup: pinnedLookup as never,
+      },
+      (res) => {
+        const status = res.statusCode ?? 200;
+        const responseHeaders = new Headers();
+        for (let i = 0; i < res.rawHeaders.length; i += 2) {
+          const name = res.rawHeaders[i];
+          const value = res.rawHeaders[i + 1];
+          if (typeof name === "string" && typeof value === "string") {
+            responseHeaders.append(name, value);
+          }
+        }
+
+        const isNullBody = method === "HEAD" || NULL_BODY_STATUSES.has(status);
+        if (isNullBody) {
+          res.resume();
+          cleanupAbort();
+          if (!settled) {
+            settled = true;
+            resolve(
+              new Response(null, {
+                status,
+                statusText: res.statusMessage ?? "",
+                headers: responseHeaders,
+              }),
+            );
+          }
+          return;
+        }
+
+        let streamClosed = false;
+        const bodyStream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            const onStreamAbort = () => {
+              if (!streamClosed) {
+                streamClosed = true;
+                controller.error(
+                  new ZnrValidationError(
+                    "REQUEST_TIMEOUT",
+                    "HTTP response stream aborted due to timeout or cancellation.",
+                  ),
+                );
+              }
+              res.destroy();
+            };
+
+            if (signal?.aborted) {
+              onStreamAbort();
+              return;
+            }
+            signal?.addEventListener("abort", onStreamAbort, { once: true });
+
+            res.on("data", (chunk: Buffer) => {
+              if (streamClosed) return;
+              controller.enqueue(new Uint8Array(chunk));
+            });
+            res.on("end", () => {
+              signal?.removeEventListener("abort", onStreamAbort);
+              cleanupAbort();
+              if (!streamClosed) {
+                streamClosed = true;
+                controller.close();
+              }
+            });
+            res.on("error", (streamErr) => {
+              signal?.removeEventListener("abort", onStreamAbort);
+              cleanupAbort();
+              if (!streamClosed) {
+                streamClosed = true;
+                controller.error(
+                  signal?.aborted
+                    ? new ZnrValidationError(
+                        "REQUEST_TIMEOUT",
+                        "HTTP response stream aborted due to timeout or cancellation.",
+                      )
+                    : streamErr,
+                );
+              }
+            });
+            res.on("close", () => {
+              signal?.removeEventListener("abort", onStreamAbort);
+              cleanupAbort();
+              if (!streamClosed) {
+                streamClosed = true;
+                controller.error(
+                  signal?.aborted
+                    ? new ZnrValidationError(
+                        "REQUEST_TIMEOUT",
+                        "HTTP response stream aborted due to timeout or cancellation.",
+                      )
+                    : new Error("HTTP response stream closed prematurely."),
+                );
+              }
+            });
+          },
+          cancel() {
+            streamClosed = true;
+            cleanupAbort();
+            res.destroy();
+          },
+        });
+
+        if (!settled) {
+          settled = true;
+          resolve(
+            new Response(bodyStream, {
+              status,
+              statusText: res.statusMessage ?? "",
+              headers: responseHeaders,
+            }),
+          );
+        }
+      },
+    );
+
+    const onAbort = () => {
+      const abortErr = new ZnrValidationError(
+        "REQUEST_TIMEOUT",
+        "HTTP request aborted due to timeout or cancellation.",
+      );
+      req.destroy(abortErr);
+      fail(abortErr);
+    };
+
+    signal?.addEventListener("abort", onAbort, { once: true });
+
+    req.on("socket", (socket) => {
+      socket.on("connect", () => {
+        if (socket.remoteAddress && !isPublicIpAddress(socket.remoteAddress)) {
+          const ssrfErr = new ZnrValidationError(
+            "SSRF_BLOCKED",
+            `Connected peer IP "${socket.remoteAddress}" is blocked by SSRF policy.`,
+          );
+          socket.destroy(ssrfErr);
+          fail(ssrfErr);
+        }
+      });
+    });
+
+    req.on("error", (err) => {
+      if (signal?.aborted) {
+        fail(
+          new ZnrValidationError(
+            "REQUEST_TIMEOUT",
+            "HTTP request aborted due to timeout or cancellation.",
+          ),
+        );
+        return;
+      }
+      fail(err);
+    });
+
+    if (bodyBuffer && bodyBuffer.byteLength > 0) {
+      req.write(bodyBuffer);
+    }
+    req.end();
+  });
 }
 
 export async function readResponseTextBounded(
@@ -517,6 +1015,12 @@ export async function readResponseTextBounded(
   }
 
   if (!response.body) {
+    if (signal?.aborted) {
+      throw new ZnrValidationError(
+        "REQUEST_TIMEOUT",
+        `${label} read aborted due to timeout or cancellation.`,
+      );
+    }
     return "";
   }
 
@@ -537,7 +1041,29 @@ export async function readResponseTextBounded(
           `${label} read aborted due to timeout or cancellation.`,
         );
       }
-      const { done, value } = await reader.read();
+      let readResult: ReadableStreamReadResult<Uint8Array>;
+      try {
+        readResult = await reader.read();
+      } catch (readErr: unknown) {
+        if (
+          signal?.aborted ||
+          (readErr instanceof Error &&
+            (readErr.name === "AbortError" || readErr.name === "TimeoutError"))
+        ) {
+          throw new ZnrValidationError(
+            "REQUEST_TIMEOUT",
+            `${label} read aborted due to timeout or cancellation.`,
+          );
+        }
+        throw readErr;
+      }
+      if (signal?.aborted) {
+        throw new ZnrValidationError(
+          "REQUEST_TIMEOUT",
+          `${label} read aborted due to timeout or cancellation.`,
+        );
+      }
+      const { done, value } = readResult;
       if (done) {
         break;
       }

@@ -106,6 +106,14 @@ export const AEGIS_ERROR_TABLE: Record<number, { name: string; msg: string }> = 
     name: "WhitelistVaultMismatch",
     msg: "Whitelist entry does not belong to this vault policy.",
   },
+  6027: {
+    name: "InvoiceAlreadySettled",
+    msg: "Invoice hash has already been settled with an on-chain PaymentReceipt.",
+  },
+  6028: {
+    name: "InvalidQuarantineReason",
+    msg: "Quarantine reason cannot be empty or whitespace-only.",
+  },
 };
 
 const BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
@@ -1867,8 +1875,21 @@ export class SolanaRpcTestHarness {
       if (amount <= 0n) {
         this.anchorFail(ixIdx, programId, ixName, 6006);
       }
+      if (reason.trim().length === 0) {
+        this.anchorFail(ixIdx, programId, ixName, 6028);
+      }
       if (Buffer.byteLength(reason, "utf8") > 128) {
         this.anchorFail(ixIdx, programId, ixName, 6015);
+      }
+      if (proposedRecipientPk.equals(PublicKey.default)) {
+        this.anchorFail(ixIdx, programId, ixName, 6020);
+      }
+      const [expectedAuth] = PublicKey.findProgramAddressSync(
+        [Buffer.from("vault_authority"), policyPk.toBuffer()],
+        programId
+      );
+      if (proposedRecipientPk.equals(policyPk) || proposedRecipientPk.equals(expectedAuth)) {
+        this.anchorFail(ixIdx, programId, ixName, 6018);
       }
       if (policy.isFrozen) {
         this.anchorFail(ixIdx, programId, ixName, 6003);

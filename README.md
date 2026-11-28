@@ -143,10 +143,10 @@ The Next.js Control Plane (`web/`, localized in **English**, **Spanish**, and **
 
 | Test Suite | Location | Passing | Coverage |
 | :--- | :--- | :--- | :--- |
-| **Anchor On-Chain Exploit Suite** | [`anchor/tests/znr402.ts`](./anchor/tests/znr402.ts) | Verified | Direct `.env` SPL bypass (`OwnerMismatch`), `ExceedsMaxPerTx`, `RecipientNotWhitelisted`, `ExceedsDailyCap`, 24h `Clock` reset, `PaymentReceipt` replay lock across direct + quarantine approval (`R1-C1`), `WhitelistEntry` `O(1)` PDA, emergency freeze & owner withdrawal. |
-| **MCP Unit, SSRF & Stdio Framing** | [`packages/znr402-mcp/test`](./packages/znr402-mcp/test) | Verified | PDA derivation, `HTTP 402` challenge/header codecs, IPv4/IPv6/DNS SSRF guards, secret-redaction hardening, and MCP JSON-RPC tool handlers. |
-| **Opaque-Box E2E Harness** | [`tests/e2e`](./tests/e2e) | Verified | Multi-turn live stdio MCP sessions, pairwise policy combinations, Red-Team rejections, and quarantine lifecycles. |
-| **Web Control Plane & Security** | [`web/src/__tests__`](./web/src/__tests__) | `57 / 57` | Byte-for-byte Anchor Borsh codec parity, 8 `HTTP 402` spoof/replay/front-running vectors, IPv6/NAT64 SSRF guards, proxy-hardened rate limiting, Fail-Closed Voice Kill-Switch, EN/ES/PT i18n, and Pollar/Wallet session flows. |
+| **Anchor On-Chain Exploit & Rust Unit Suite** | [`anchor/tests/znr402.ts`](./anchor/tests/znr402.ts) · [`anchor/programs/znr402`](./anchor/programs/znr402/src/state/vault_policy.rs) | `22 / 22` + `7 / 7` | Direct `.env` SPL bypass (`OwnerMismatch`), `ExceedsMaxPerTx`, `RecipientNotWhitelisted`, `ExceedsDailyCap`, 24h `Clock` reset, `PaymentReceipt` replay lock across direct + quarantine approval (`R1-C1`), `WhitelistEntry` `O(1)` PDA revocation parity, emergency freeze & owner withdrawal. |
+| **MCP Unit, SSRF & Stdio Framing** | [`packages/znr402-mcp/test`](./packages/znr402-mcp/test) | `44 / 44` | PDA derivation, `HTTP 402` challenge/header codecs, socket-pinned IPv4/IPv6/DNS-rebinding SSRF guards, bounded RPC/DNS timeouts, recursive secret redaction, and MCP JSON-RPC stdio cancellation. |
+| **Opaque-Box E2E Harness** | [`tests/e2e`](./tests/e2e) | `107 / 107` | Multi-turn live stdio MCP sessions, pairwise policy combinations, Red-Team rejections, and quarantine lifecycles. |
+| **Web Control Plane, RPC Proxy & Security** | [`web/src/__tests__`](./web/src/__tests__) | `89 / 89` | Byte-for-byte Anchor `accountsStrict` wire-parity across all 10 instructions, 8 `HTTP 402` spoof/replay/front-running vectors, allowlisted `/api/solana-rpc` proxy + post-mutation cache invalidation, IPv6/NAT64 SSRF guards, Fail-Closed Voice Kill-Switch, EN/ES/PT i18n, and Pollar/Wallet session flows. |
 
 ---
 
@@ -186,7 +186,7 @@ anchor test
 
 Built by an independent Systems Engineer & Solana/AI builder for the **Dev3pack Global Hackathon (November 2026)**:
 - **Nov 23–26, 2026 (Pre-Kickoff R&D & Core Engineering):** Designed the off-curve PDA firewall threat model, implemented and deployed the 10-instruction Anchor Rust program on Solana Devnet (`3LPrRgo2DqCa7BC3aBBn37QRMHURofcpY2svJ2H5LUWB`), and built the foundational `x402` CPI SDK, stdio MCP server, and minimal control plane shell.
-- **Nov 27–29, 2026 (Hackathon Sprint):** Rebranded to **ZNR402**, engineered the Firecrawl Dual-DOM scanner, Micro-Tx Salami Burst simulation, ElevenLabs Scribe v1 Asymmetric Fail-Closed Voice Kill-Switch & phonetic TTS alerts, Pollar native funding integration, EN/ES/PT localization, full security audit remediation (`57/57` web security tests), and production cloud deployment.
+- **Nov 27–29, 2026 (Hackathon Sprint):** Rebranded to **ZNR402**, engineered the Firecrawl Dual-DOM scanner, Micro-Tx Salami Burst simulation, ElevenLabs Scribe v1 Asymmetric Fail-Closed Voice Kill-Switch & phonetic TTS alerts, Pollar native funding integration, EN/ES/PT localization, full security & wire-parity audit remediation (`89/89` web security tests; `269/269` automated tests across the monorepo), and production cloud deployment.
 
 ---
 

@@ -23,33 +23,23 @@ import {
 import bs58 from "bs58";
 import { PUBLIC_APP_CONFIG } from "@/config/env";
 import { decodeSplTokenAccount } from "@/lib/vault-codec";
-import { assertNodeServerRuntime, checkSlidingRateLimit } from "./http";
+import {
+  assertNodeServerRuntime,
+  checkSlidingRateLimit,
+  getServerSolanaRpcUrl,
+} from "./http";
+import { clearSolanaRpcReadCache } from "./solana-rpc-proxy";
 
 assertNodeServerRuntime("web/src/lib/server/faucet.ts");
 
-export function getServerSolanaRpcUrl(
-  envOverride: NodeJS.ProcessEnv = process.env,
-): string {
-  const serverRpc = envOverride.SOLANA_RPC_URL?.trim();
-  if (serverRpc) {
-    try {
-      const parsed = new URL(serverRpc);
-      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-        return serverRpc;
-      }
-    } catch {
-      // Fall back to PUBLIC_APP_CONFIG.solanaRpcUrl if SOLANA_RPC_URL is invalid.
-    }
-  }
-  return PUBLIC_APP_CONFIG.solanaRpcUrl;
-}
+export { getServerSolanaRpcUrl };
 
 export const DUSDC_DECIMALS = 6;
 export const FAUCET_DUSDC_MINT_AMOUNT = 100_000_000n; // 100.00 dUSDC
 const OWNER_MIN_LAMPORTS = 15_000_000; // 0.015 SOL
 const OWNER_TARGET_LAMPORTS = 25_000_000; // 0.025 SOL
-const AGENT_MIN_LAMPORTS = 5_000_000; // 0.005 SOL
-const AGENT_TARGET_LAMPORTS = 12_000_000; // 0.012 SOL
+const AGENT_MIN_LAMPORTS = 25_000_000; // 0.025 SOL (covers 6x PaymentReceipt rent in micro-burst)
+const AGENT_TARGET_LAMPORTS = 30_000_000; // 0.030 SOL
 const FAUCET_MIN_RESERVE_LAMPORTS = Math.round(0.05 * LAMPORTS_PER_SOL);
 const SETUP_CACHE_TTL_MS = 30_000;
 
@@ -242,6 +232,7 @@ export async function ensureFaucetAssetsOnChain(
       await sendAndConfirmTransaction(connection, tx, signers, {
         commitment: "confirmed",
       });
+      clearSolanaRpcReadCache();
     }
   })().catch((err: unknown) => {
     setupPromiseByKey.delete(cacheKey);
@@ -330,6 +321,7 @@ export async function executeBootstrapSolTopUp(params: {
     [assets.authority],
     { commitment: "confirmed" },
   );
+  clearSolanaRpcReadCache();
 
   return {
     signature,
@@ -419,6 +411,7 @@ export async function executeMintVaultDusdc(params: {
       [assets.authority],
       { commitment: "confirmed" },
     );
+    clearSolanaRpcReadCache();
   } catch (err: unknown) {
     invalidateFaucetSetupCache(connection, assets);
     throw err;

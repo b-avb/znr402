@@ -417,4 +417,121 @@ describe("MCP server tool handlers", () => {
       expect(msg).toContain("ENOENT");
     }
   });
+
+  it("handles ZNR402_VAULT_NAME empty fallback, untrimmed vaultName parity, case-insensitive HTTP method, and AbortSignal propagation across all tools (MCP-M4, MCP-L4)", async () => {
+    const { deriveVaultAddresses } = await import("../src/pda.js");
+
+    // 1. ZNR402_VAULT_NAME="" falls back to AEGIS402_VAULT_NAME
+    const fallbackClient = createClientFromEnv(
+      {
+        SOLANA_RPC_URL: "http://127.0.0.1:1",
+        ZNR402_OWNER: owner.publicKey.toBase58(),
+        ZNR402_VAULT_NAME: "",
+        AEGIS402_VAULT_NAME: "fallback-vault",
+      },
+      { requireAgentKeypair: false },
+    );
+    expect(fallbackClient.resolveVaultPolicyPda().toBase58()).toBe(
+      deriveVaultAddresses(owner.publicKey, "fallback-vault").vaultPolicy.toBase58(),
+    );
+    await fallbackClient.close();
+
+    // 2. Untrimmed vaultName matches deriveVaultAddresses byte-for-byte
+    const untrimmedClient = createClientFromEnv(
+      {
+        SOLANA_RPC_URL: "http://127.0.0.1:1",
+        ZNR402_OWNER: owner.publicKey.toBase58(),
+        ZNR402_VAULT_NAME: " padded-vault ",
+      },
+      { requireAgentKeypair: false },
+    );
+    expect(untrimmedClient.resolveVaultPolicyPda().toBase58()).toBe(
+      deriveVaultAddresses(owner.publicKey, " padded-vault ").vaultPolicy.toBase58(),
+    );
+    await untrimmedClient.close();
+
+    // 3. Invalid ZNR402_ALLOW_PRIVATE_HOSTS rejects loudly
+    const prevEnv = process.env.ZNR402_ALLOW_PRIVATE_HOSTS;
+    process.env.ZNR402_ALLOW_PRIVATE_HOSTS = "not-a-boolean";
+    try {
+      expect(() => new Znr402Client({ vaultPolicy: deriveVaultAddresses(owner.publicKey, "x").vaultPolicy })).toThrowError(
+        /INVALID_ENV|Invalid boolean/i,
+      );
+    } finally {
+      if (prevEnv === undefined) {
+        delete process.env.ZNR402_ALLOW_PRIVATE_HOSTS;
+      } else {
+        process.env.ZNR402_ALLOW_PRIVATE_HOSTS = prevEnv;
+      }
+    }
+
+    // 4. Case-insensitive HTTP method in pay_x402_url and AbortSignal propagation in get_vault_status & request_quarantine_approval
+    const { znrClient } = setupTestClient(true);
+    const abortControllers = new Map<string | number, AbortController>();
+    const mcpServer = createZnr402McpServer({
+      client: znrClient,
+      allowPrivateHosts: true,
+      getRequestAbortSignal: (reqId) =>
+        reqId !== undefined ? abortControllers.get(reqId)?.signal : undefined,
+    });
+    const mcpClient = new Client({ name: "r3-m4-l4-client", version: "0.1.0" });
+    const [cT, sT] = InMemoryTransport.createLinkedPair();
+    await Promise.all([mcpServer.connect(sT), mcpClient.connect(cT)]);
+
+    const lowerMethodRes = await mcpClient.callTool({
+      name: "pay_x402_url",
+      arguments: {
+        url: `${httpServer.baseUrl}/alpha-feed`,
+        method: "post",
+        body: JSON.stringify({ hello: "world" }),
+      },
+    });
+    expect(lowerMethodRes.isError).toBe(false);
+    expect(
+      JSON.parse((lowerMethodRes.content[0] as { text: string }).text).outcome,
+    ).toBe("settled");
+
+    // Pre-aborted requestSignal passed to get_vault_status and request_quarantine_approval fails cleanly with REQUEST_TIMEOUT
+    const { vi } = await import("vitest");
+    const statusSpy = vi
+      .spyOn(znrClient, "getVaultStatus")
+      .mockImplementationOnce(async (_override, opts) => {
+        expect(opts?.signal).toBeDefined();
+        throw new Error("observed-signal-status");
+      });
+    const quarantineSpy = vi
+      .spyOn(znrClient, "requestQuarantineApproval")
+      .mockImplementationOnce(async (params) => {
+        expect(params.signal).toBeDefined();
+        throw new Error("observed-signal-quarantine");
+      });
+
+    try {
+      const sOut = await mcpClient.callTool({
+        name: "get_vault_status",
+        arguments: {},
+      });
+      expect(sOut.isError).toBe(true);
+      expect(
+        JSON.parse((sOut.content[0] as { text: string }).text).message,
+      ).toContain("observed-signal-status");
+
+      const qOut = await mcpClient.callTool({
+        name: "request_quarantine_approval",
+        arguments: {
+          proposedRecipient: attacker.publicKey.toBase58(),
+          amount: "1000000",
+          reason: "Signal test",
+        },
+      });
+      expect(qOut.isError).toBe(true);
+      expect(
+        JSON.parse((qOut.content[0] as { text: string }).text).message,
+      ).toContain("observed-signal-quarantine");
+    } finally {
+      statusSpy.mockRestore();
+      quarantineSpy.mockRestore();
+      await Promise.all([mcpClient.close(), mcpServer.close()]);
+    }
+  });
 });

@@ -153,10 +153,18 @@ function decodeBase58Strict(encoded: string): Uint8Array | null {
   return out;
 }
 
+function isUint8ArrayLike(value: unknown): value is Uint8Array {
+  return (
+    value instanceof Uint8Array ||
+    (ArrayBuffer.isView(value) &&
+      Object.prototype.toString.call(value) === "[object Uint8Array]")
+  );
+}
+
 export function normalizeInvoiceHash32(
   input: Uint8Array | number[] | string,
 ): Uint8Array {
-  if (input instanceof Uint8Array) {
+  if (isUint8ArrayLike(input)) {
     if (input.byteLength !== 32) {
       throw new ZnrValidationError(
         "INVALID_INVOICE_HASH",
@@ -391,15 +399,46 @@ function pickFirstPresent(...candidates: unknown[]): unknown {
   return undefined;
 }
 
+function selectSolanaAcceptEntry(
+  acceptsList: unknown[] | undefined,
+): Record<string, unknown> | undefined {
+  if (!acceptsList || acceptsList.length === 0) {
+    return undefined;
+  }
+  const objects = acceptsList.filter(
+    (entry): entry is Record<string, unknown> =>
+      entry !== null && typeof entry === "object" && !Array.isArray(entry),
+  );
+  if (objects.length === 0) {
+    return undefined;
+  }
+  const explicitSolana = objects.find(
+    (entry) =>
+      typeof entry.network === "string" &&
+      /^solana(?:$|[-:_])/i.test(entry.network.trim()),
+  );
+  if (explicitSolana) {
+    return explicitSolana;
+  }
+  const networkAgnostic = objects.find(
+    (entry) =>
+      entry.network === undefined ||
+      (typeof entry.network === "string" && entry.network.trim().length === 0),
+  );
+  return networkAgnostic ?? objects[0];
+}
+
 export async function parseX402Challenge(
   response: Response,
   requestUrl?: string,
   maxChallengeBytes = MAX_CHALLENGE_BODY_BYTES,
+  signal?: AbortSignal,
 ): Promise<X402Challenge> {
   const bodyText = await readResponseTextBounded(
     response,
     maxChallengeBytes,
     "x402 challenge body",
+    signal,
   );
   let jsonBody: Record<string, unknown> = {};
 
@@ -417,14 +456,7 @@ export async function parseX402Challenge(
   const acceptsList = Array.isArray(jsonBody.accepts)
     ? (jsonBody.accepts as unknown[])
     : undefined;
-  const firstAccept =
-    acceptsList &&
-    acceptsList.length > 0 &&
-    acceptsList[0] !== null &&
-    typeof acceptsList[0] === "object" &&
-    !Array.isArray(acceptsList[0])
-      ? (acceptsList[0] as Record<string, unknown>)
-      : undefined;
+  const firstAccept = selectSolanaAcceptEntry(acceptsList);
 
   const extraObj =
     firstAccept?.extra !== null &&
@@ -511,11 +543,11 @@ export async function parseX402Challenge(
   );
 
   const invoiceHashInput =
-    typeof rawInvoiceHash === "string" && rawInvoiceHash.trim().length > 0
-      ? rawInvoiceHash.trim()
-      : Array.isArray(rawInvoiceHash) || rawInvoiceHash instanceof Uint8Array
-        ? rawInvoiceHash
-        : `${resourceUri}|${amount.toString()}|${recipient.toBase58()}|${mint.toBase58()}`;
+    rawInvoiceHash !== undefined
+      ? typeof rawInvoiceHash === "string"
+        ? rawInvoiceHash.trim()
+        : (rawInvoiceHash as Uint8Array | number[])
+      : `${resourceUri}|${amount.toString()}|${recipient.toBase58()}|${mint.toBase58()}`;
 
   const invoiceHashBytes = normalizeInvoiceHash32(invoiceHashInput);
   const invoiceHashHex = invoiceHashToHex(invoiceHashBytes);
@@ -635,7 +667,7 @@ export function decodeXPaymentHeader(encoded: string): X402PaymentProof {
   return {
     signature,
     receiptPda,
-    invoiceHash: rawHash,
+    invoiceHash: hexMatch[1].toLowerCase(),
     vaultPolicy,
     amount: parsedAmount.toString(),
     recipient,

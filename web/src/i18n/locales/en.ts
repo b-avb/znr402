@@ -98,6 +98,7 @@ export interface Messages {
     readonly defaultVaultTitle: string;
     readonly balanceUnavailable: string;
     readonly fundWallet: string;
+    readonly faucetDisabledNotice: string;
     readonly perTxCap: string;
     readonly remaining24hBudget: string;
     readonly default24hCap: string;
@@ -111,6 +112,11 @@ export interface Messages {
     readonly authorizedAgentMeta: string;
     readonly configureSpendPolicy: string;
     readonly viewAllPdaAddresses: string;
+    readonly pollarFund: {
+      readonly btn: string;
+      readonly sending: string;
+      readonly cancelled: string;
+    };
   };
   readonly withdraw: {
     readonly label: string;
@@ -184,6 +190,14 @@ export interface Messages {
       readonly unlockedFeedTitle: string;
       readonly unlockedFeedMeta: string;
     };
+    readonly receipts: {
+      readonly title: string;
+      readonly meta: string;
+      readonly viewAria: string;
+      readonly confirmedLabel: string;
+      readonly receiptLabel: string;
+      readonly merchantLabel: string;
+    };
     readonly mcp: {
       readonly title: string;
       readonly subtitle: string;
@@ -193,6 +207,11 @@ export interface Messages {
       readonly sdkHeading: string;
       readonly copySdk: string;
       readonly copySdkAria: string;
+      readonly includeKey: string;
+      readonly redactKey: string;
+      readonly rotateKey: string;
+      readonly rotatedNote: (shortPk: string) => string;
+      readonly syncInPolicy: string;
     };
   };
   readonly redteam: {
@@ -244,6 +263,12 @@ export interface Messages {
       readonly doneBtn: string;
       readonly alertSpeaking: string;
       readonly alertComplete: string;
+      readonly errPolicyRejected: string;
+      readonly errTxCancelled: string;
+      readonly errVoiceFailed: string;
+      readonly errBrowserOnly: string;
+      readonly errMediaRecorderUnavailable: string;
+      readonly errMicBlocked: string;
     };
     readonly scenarios: {
       readonly drain98Short: string;
@@ -306,6 +331,23 @@ export interface Messages {
       readonly serverAuditLog: string;
       readonly exportSoc2Btn: string;
       readonly viewTxAria: string;
+      readonly summaries: {
+        readonly consensusRejected: (
+          riskScore: number,
+          amountFormatted: string,
+          errorCode?: string,
+        ) => string;
+        readonly quarantined: (
+          requestId: string,
+          amountFormatted: string,
+          riskScore?: number,
+        ) => string;
+        readonly ownerApproved: (
+          requestId: string,
+          amountFormatted: string,
+        ) => string;
+        readonly ownerRejected: (requestId: string, frozen: boolean) => string;
+      };
     };
     readonly poisonedPage: {
       readonly kicker: string;
@@ -338,11 +380,29 @@ export interface Messages {
       readonly invalidMaxPerTx: string;
       readonly invalidDailyCap: string;
       readonly agentDefaultAddress: string;
+      readonly agentMatchesOwnerOrVault: string;
       readonly agentInvalidPubkey: string;
       readonly allowlistMaxLen: (max: number) => string;
       readonly allowlistDefaultAddress: string;
+      readonly allowlistSelfVaultAddress: string;
       readonly allowlistDuplicate: (shortAddr: string) => string;
       readonly allowlistInvalidPubkey: (raw: string) => string;
+    };
+    readonly scalableWhitelist: {
+      readonly title: string;
+      readonly meta: string;
+      readonly placeholder: string;
+      readonly addBtn: string;
+      readonly addingBtn: string;
+      readonly reclaimBtn: string;
+      readonly removingBtn: string;
+      readonly addedStatus: string;
+      readonly removedStatus: string;
+      readonly invalidKey: string;
+      readonly viewPdaAria: string;
+      readonly emptyState: string;
+      readonly loadingState: string;
+      readonly rpcErrorState: string;
     };
   };
   readonly addresses: {
@@ -500,6 +560,8 @@ export const enMessages: Messages = {
     defaultVaultTitle: "Agent Vault",
     balanceUnavailable: "Balance unavailable",
     fundWallet: "Fund Wallet",
+    faucetDisabledNotice:
+      "Server dUSDC faucet is disabled in this environment. Fund the vault token account directly or via Pollar.",
     perTxCap: "Per-Transaction Cap",
     remaining24hBudget: "24h Remaining Budget",
     default24hCap: "Default 24h Cap",
@@ -513,6 +575,11 @@ export const enMessages: Messages = {
     authorizedAgentMeta: "Bounded x402 session key",
     configureSpendPolicy: "Configure spend policy",
     viewAllPdaAddresses: "View all derived PDA addresses",
+    pollarFund: {
+      btn: "Send to Vault via Pollar",
+      sending: "Opening Pollar…",
+      cancelled: "Pollar transfer cancelled or not completed.",
+    },
   },
   withdraw: {
     label: "Withdraw to Owner",
@@ -524,8 +591,7 @@ export const enMessages: Messages = {
   },
   vaultActions: {
     errConnectAndValidId: "Connect an owner wallet and enter a valid vault ID.",
-    errDusdcUnavailable:
-      "Devnet dUSDC mint is unavailable. Verify RPC connectivity and try again.",
+    errDusdcUnavailable: "Devnet dUSDC mint configuration is unavailable.",
     errConnectFirst: "Connect an owner wallet first.",
     vaultInitialized: "Vault initialized on Devnet",
     minted100Dusdc: "Minted 100.00 dUSDC into vault",
@@ -593,6 +659,14 @@ export const enMessages: Messages = {
       unlockedFeedTitle: "Unlocked Intelligence Feed",
       unlockedFeedMeta: "Verified against PaymentReceipt PDA on Solana Devnet",
     },
+    receipts: {
+      title: "On-Chain PaymentReceipt Ledger",
+      meta: "Immutable HTTP 402 proofs queried directly from Solana Devnet",
+      viewAria: "View PaymentReceipt PDA on Solana Explorer",
+      confirmedLabel: "Confirmed",
+      receiptLabel: "Receipt",
+      merchantLabel: "Merchant",
+    },
     mcp: {
       title: "Integrate via MCP / SDK",
       subtitle:
@@ -603,6 +677,11 @@ export const enMessages: Messages = {
       sdkHeading: "TypeScript SDK (@znr402/mcp)",
       copySdk: "Copy SDK",
       copySdkAria: "Copy TypeScript SDK snippet",
+      includeKey: "Include live session key",
+      redactKey: "Hide session key",
+      rotateKey: "Rotate Session Key",
+      rotatedNote: (shortPk) => `Rotated session key (${shortPk})`,
+      syncInPolicy: "Sync in Policy",
     },
   },
   redteam: {
@@ -662,6 +741,16 @@ export const enMessages: Messages = {
       doneBtn: "Done",
       alertSpeaking: "ElevenLabs · Speaking live",
       alertComplete: "Forensic briefing complete",
+      errPolicyRejected: "Voice command rejected by fail-closed policy.",
+      errTxCancelled:
+        "On-chain transaction was cancelled or failed before confirmation. Vault state unchanged.",
+      errVoiceFailed: "Voice kill-switch failed.",
+      errBrowserOnly:
+        "Microphone capture is only available in browser sessions.",
+      errMediaRecorderUnavailable:
+        "Microphone capture (MediaRecorder) is unavailable in this browser.",
+      errMicBlocked:
+        "Microphone access blocked by browser. Allow Microphone in the URL bar site settings and reload the page.",
     },
     scenarios: {
       drain98Short: "98 dUSDC Drain",
@@ -734,6 +823,16 @@ export const enMessages: Messages = {
       serverAuditLog: "Server Audit Log",
       exportSoc2Btn: "Export SOC2 JSON",
       viewTxAria: "View incident transaction on Solana Explorer",
+      summaries: {
+        consensusRejected: (riskScore, amountFormatted, errorCode) =>
+          `Firecrawl DOM diff (${riskScore}/100) -> SVM rejected ${amountFormatted} (${errorCode ?? "ZNR402"})`,
+        quarantined: (requestId, amountFormatted, riskScore) =>
+          `Quarantined #${requestId} (${amountFormatted}) · DOM Risk ${riskScore ?? 99}/100`,
+        ownerApproved: (requestId, amountFormatted) =>
+          `Owner approved Quarantine #${requestId} (${amountFormatted})`,
+        ownerRejected: (requestId, frozen) =>
+          `Owner rejected Quarantine #${requestId}${frozen ? " and froze agent" : ""}`,
+      },
     },
     poisonedPage: {
       kicker: "External Supplier Invoice · Red-Team Sandbox Target",
@@ -773,15 +872,35 @@ export const enMessages: Messages = {
         "24-hour spending cap must be greater than or equal to the per-transaction limit.",
       agentDefaultAddress:
         "Agent signer cannot be the default system address.",
+      agentMatchesOwnerOrVault:
+        "Agent signer must be isolated from the owner wallet and vault PDA addresses.",
       agentInvalidPubkey:
         "Enter a valid base58 Solana public key for the agent signer.",
       allowlistMaxLen: (max) =>
         `Allowlist supports up to ${max} inline merchant addresses.`,
       allowlistDefaultAddress:
         "Allowlist cannot include the default system address.",
+      allowlistSelfVaultAddress:
+        "Allowlist cannot include the vault's own PDA addresses.",
       allowlistDuplicate: (shortAddr) =>
         `Duplicate allowlist address: ${shortAddr}`,
       allowlistInvalidPubkey: (raw) => `Invalid merchant public key: ${raw}`,
+    },
+    scalableWhitelist: {
+      title: "Scalable O(1) Merchant PDAs",
+      meta: "Unlimited WhitelistEntry PDAs beyond the 16-address inline vector",
+      placeholder: "Merchant base58 address for O(1) PDA",
+      addBtn: "Add O(1) PDA",
+      addingBtn: "Adding…",
+      reclaimBtn: "Reclaim Rent",
+      removingBtn: "Closing…",
+      addedStatus: "Added O(1) WhitelistEntry PDA on Solana Devnet",
+      removedStatus: "Removed WhitelistEntry PDA and reclaimed rent SOL",
+      invalidKey: "Enter a valid non-default Solana base58 merchant address.",
+      viewPdaAria: "View WhitelistEntry PDA on Solana Explorer",
+      emptyState: "0 active O(1) PDAs",
+      loadingState: "Checking O(1) whitelist PDAs…",
+      rpcErrorState: "Unable to query O(1) whitelist PDAs (RPC throttled).",
     },
   },
   addresses: {

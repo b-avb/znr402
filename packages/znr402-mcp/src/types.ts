@@ -355,13 +355,17 @@ export interface Znr402ClientConfig {
   owner?: PublicKey | string;
   vaultName?: string;
   agentKeypair?: Keypair;
+  /** Commitment level for reads/writes (defaults to "confirmed"; x402 settlement enforces at least "confirmed"). */
   commitment?: Commitment;
   defaultMode?: ZnrMode;
   createMissingDestinationAta?: boolean;
   allowPrivateHosts?: boolean;
   timeoutMs?: number;
+  rpcTimeoutMs?: number;
   maxResponseBytes?: number;
   fetchImpl?: typeof fetch;
+  /** @internal Test-only flag; never enabled implicitly by fetchImpl. */
+  unsafeSkipDnsLookup?: boolean;
   nowFn?: () => bigint;
   programAdapter?: Znr402ProgramAdapter;
 }
@@ -378,6 +382,8 @@ export interface FetchWithZnr402Options {
   allowPrivateHosts?: boolean;
   timeoutMs?: number;
   maxResponseBytes?: number;
+  /** @internal Test-only flag; never enabled implicitly by fetchImpl. */
+  unsafeSkipDnsLookup?: boolean;
 }
 export type FetchWithAegis402Options = FetchWithZnr402Options;
 
@@ -389,4 +395,5 @@ export interface RequestQuarantineParams {
   resourceUri?: string;
   requestId?: bigint | number | string;
   vaultPolicyOverride?: PublicKey | string;
+  signal?: AbortSignal;
 }

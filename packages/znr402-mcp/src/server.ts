@@ -168,7 +168,7 @@ export function createClientFromEnv(
     undefined;
 
   const rawVaultName =
-    env.ZNR402_VAULT_NAME !== undefined
+    env.ZNR402_VAULT_NAME !== undefined && env.ZNR402_VAULT_NAME.length > 0
       ? env.ZNR402_VAULT_NAME
       : env.AEGIS402_VAULT_NAME;
   if (
@@ -182,7 +182,10 @@ export function createClientFromEnv(
       "ZNR402_VAULT_NAME must not be whitespace-only.",
     );
   }
-  const vaultName = rawVaultName?.trim() || undefined;
+  const vaultName =
+    rawVaultName !== undefined && rawVaultName.trim().length > 0
+      ? rawVaultName
+      : undefined;
 
   if (!vaultPolicy && (!owner || !vaultName)) {
     throw new ZnrConfigError(
@@ -459,7 +462,13 @@ export function createZnr402McpServer(
         });
         client = resolved.client;
         ephemeral = resolved.ephemeral;
-        const status = await client.getVaultStatus(args.vaultPolicy);
+        const requestSignal = combineOptionalSignals(
+          extra?.signal,
+          options.getRequestAbortSignal?.(extra?.requestId),
+        );
+        const status = await client.getVaultStatus(args.vaultPolicy, {
+          signal: requestSignal,
+        });
         return {
           content: [{ type: "text", text: JSON.stringify(status, null, 2) }],
           isError: false,
@@ -491,7 +500,11 @@ export function createZnr402McpServer(
           .min(1)
           .describe("Target HTTP/HTTPS x402 resource URL"),
         method: z
-          .enum(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"])
+          .preprocess(
+            (val) =>
+              typeof val === "string" ? val.trim().toUpperCase() : val,
+            z.enum(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]),
+          )
           .optional()
           .describe("HTTP method (default GET)"),
         headers: z
@@ -682,6 +695,10 @@ export function createZnr402McpServer(
         });
         client = resolved.client;
         ephemeral = resolved.ephemeral;
+        const requestSignal = combineOptionalSignals(
+          extra?.signal,
+          options.getRequestAbortSignal?.(extra?.requestId),
+        );
         const result = await client.requestQuarantineApproval({
           proposedRecipient: args.proposedRecipient,
           amount: args.amount,
@@ -690,6 +707,7 @@ export function createZnr402McpServer(
           resourceUri: args.resourceUri,
           requestId: args.requestId,
           vaultPolicyOverride: args.vaultPolicy,
+          signal: requestSignal,
         });
         return {
           content: [{ type: "text", text: JSON.stringify(result, null, 2) }],

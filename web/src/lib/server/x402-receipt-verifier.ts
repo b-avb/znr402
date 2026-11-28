@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import type { Connection, PublicKey } from "@solana/web3.js";
+import { isTransientRpcError, sleepWithAbort } from "@/lib/rpc-resilience";
 import type { FaucetRuntimeAssets } from "@/lib/server/faucet";
 import {
   type DecodedPaymentReceipt,
@@ -14,6 +15,11 @@ import {
 
 assertNodeServerRuntime("web/src/lib/server/x402-receipt-verifier.ts");
 
+export { isTransientRpcError };
+
+const DEFAULT_RPC_ERROR_BACKOFF_MS: readonly number[] = [250, 500, 1000];
+const DEFAULT_PROPAGATION_LAG_BACKOFF_MS: readonly number[] = [200, 400];
+
 const PAYMENT_RECEIPT_DISCRIMINATOR = Buffer.from([
   168, 198, 209, 4, 60, 235, 126, 109,
 ]);
@@ -26,6 +32,45 @@ export type ReceiptVerificationResult =
       readonly code: string;
       readonly error: string;
     };
+
+export async function retryRpcRead<T>(
+  fn: () => Promise<T>,
+  options: {
+    readonly errorBackoffMs?: readonly number[];
+    readonly isMissingResult?: (value: T) => boolean;
+    readonly lagBackoffMs?: readonly number[];
+  } = {},
+): Promise<T> {
+  const errorBackoffMs = options.errorBackoffMs ?? DEFAULT_RPC_ERROR_BACKOFF_MS;
+  const lagBackoffMs =
+    options.lagBackoffMs ?? DEFAULT_PROPAGATION_LAG_BACKOFF_MS;
+
+  let errorCount = 0;
+  let lagCount = 0;
+
+  while (true) {
+    try {
+      const value = await fn();
+      if (
+        options.isMissingResult?.(value) &&
+        lagCount < lagBackoffMs.length
+      ) {
+        const delay = lagBackoffMs[lagCount]!;
+        lagCount += 1;
+        await sleepWithAbort(delay);
+        continue;
+      }
+      return value;
+    } catch (err) {
+      if (!isTransientRpcError(err) || errorCount >= errorBackoffMs.length) {
+        throw err;
+      }
+      const delay = errorBackoffMs[errorCount]!;
+      errorCount += 1;
+      await sleepWithAbort(delay);
+    }
+  }
+}
 
 function verifySettlementTransactionBinding(params: {
   tx: NonNullable<Awaited<ReturnType<Connection["getTransaction"]>>>;
@@ -171,9 +216,11 @@ export async function verifyOnChainPaymentReceipt(params: {
     invoiceHashBytes,
   } = params;
 
-  const accountInfo = await connection.getAccountInfo(
-    proofReceiptPdaPk,
-    "confirmed",
+  const accountInfo = await retryRpcRead(
+    () => connection.getAccountInfo(proofReceiptPdaPk, "confirmed"),
+    {
+      isMissingResult: (info) => !info || info.data.byteLength === 0,
+    },
   );
 
   if (!accountInfo || accountInfo.data.byteLength === 0) {
@@ -291,10 +338,16 @@ export async function verifyOnChainPaymentReceipt(params: {
     };
   }
 
-  const confirmedTx = await connection.getTransaction(proofSignature, {
-    commitment: "confirmed",
-    maxSupportedTransactionVersion: 0,
-  });
+  const confirmedTx = await retryRpcRead(
+    () =>
+      connection.getTransaction(proofSignature, {
+        commitment: "confirmed",
+        maxSupportedTransactionVersion: 0,
+      }),
+    {
+      isMissingResult: (tx) => !tx,
+    },
+  );
   if (
     !confirmedTx ||
     !verifySettlementTransactionBinding({

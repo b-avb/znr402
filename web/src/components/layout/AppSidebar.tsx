@@ -11,7 +11,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { AegisLogo } from "@/components/ui/AegisLogo";
+import { ZnrLogo } from "@/components/ui/AegisLogo";
 import { PUBLIC_APP_CONFIG } from "@/config/env";
 import { useOwnerWallet } from "@/hooks/useOwnerWallet";
 import { useI18n } from "@/i18n";
@@ -65,7 +65,7 @@ function SidebarContent({
     <div className="flex h-full flex-col bg-[#08080A] text-zinc-100">
       <div className="flex h-14 items-center justify-between px-4">
         <div className="flex items-center gap-2.5">
-          <AegisLogo className="h-[18px] w-[18px] text-zinc-100" />
+          <ZnrLogo className="h-[18px] w-[18px] text-zinc-100" />
           <span className="text-[14px] font-semibold tracking-[-0.015em] text-zinc-100">
             ZNR402
           </span>

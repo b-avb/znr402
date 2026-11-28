@@ -155,4 +155,30 @@ describe("OwnerSessionProvider wallet switching", () => {
     expect(embeddedLogout).not.toHaveBeenCalled();
     expect(embeddedRes.current.authSource).toBe("devnet-sandbox");
   });
+
+  it("R3-I3: refreshSolBalance updates balance via direct getBalance without tearing down onAccountChange subscription", async () => {
+    mockConnection.getBalance.mockClear();
+    mockConnection.onAccountChange.mockClear();
+    mockConnection.removeAccountChangeListener.mockClear();
+    mockConnection.getBalance
+      .mockResolvedValueOnce(1_000_000_000)
+      .mockResolvedValueOnce(2_500_000_000);
+
+    const { result, unmount } = renderHook(() => useOwnerWallet(), { wrapper });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(mockConnection.onAccountChange).toHaveBeenCalledTimes(1);
+    expect(result.current.solBalanceLamports).toBe(1_000_000_000n);
+
+    await act(async () => {
+      await result.current.refreshSolBalance();
+    });
+
+    expect(result.current.solBalanceLamports).toBe(2_500_000_000n);
+    expect(mockConnection.onAccountChange).toHaveBeenCalledTimes(1);
+    expect(mockConnection.removeAccountChangeListener).not.toHaveBeenCalled();
+    unmount();
+  });
 });

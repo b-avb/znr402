@@ -39,9 +39,19 @@ export function formatBlockchainError(
   locale: Locale = DEFAULT_LOCALE,
 ): string {
   const raw = err instanceof Error ? err.message : String(err);
-  const customCodeMatch = /custom program error:\s*0x([0-9a-fA-F]+)/i.exec(raw);
-  if (customCodeMatch?.[1]) {
-    const code = Number.parseInt(customCodeMatch[1], 16);
+  const hexCodeMatch = /custom program error:\s*0x([0-9a-fA-F]+)/i.exec(raw);
+  const errorNumMatch = /Error Number:\s*(\d+)/i.exec(raw);
+  const customDecimalMatch = /"Custom"\s*:\s*(\d+)/.exec(raw);
+
+  const code = hexCodeMatch?.[1]
+    ? Number.parseInt(hexCodeMatch[1], 16)
+    : errorNumMatch?.[1]
+      ? Number.parseInt(errorNumMatch[1], 10)
+      : customDecimalMatch?.[1]
+        ? Number.parseInt(customDecimalMatch[1], 10)
+        : null;
+
+  if (code !== null && code >= 6000) {
     const mapped = getMessages(locale).anchorErrors[code];
     if (mapped) {
       return mapped;
@@ -75,20 +85,32 @@ export function parseAnchorErrorFromSimulation(
   }
 
   const errJson = JSON.stringify(simErr ?? {});
-  const customNumMatch = /"Custom":\s*(\d+)/.exec(errJson);
+  const customNumMatch = /"Custom"\s*:\s*(\d+)/.exec(errJson);
   if (customNumMatch?.[1]) {
     const code = Number.parseInt(customNumMatch[1], 10);
+    if (code >= 6000) {
+      return {
+        errorCode: AEGIS_ERROR_NAMES[code] ?? `Custom(${code})`,
+        errorNumber: code,
+        errorMessage:
+          AEGIS_ERROR_MESSAGES[code] ?? `ZNR402 program rejected with error ${code}.`,
+      };
+    }
+    const insufficientLamports = logs.some((line) =>
+      /insufficient lamports/i.test(line),
+    );
     return {
-      errorCode: AEGIS_ERROR_NAMES[code] ?? `Custom(${code})`,
+      errorCode: `Custom(${code})`,
       errorNumber: code,
-      errorMessage:
-        AEGIS_ERROR_MESSAGES[code] ?? `Program rejected with error ${code}.`,
+      errorMessage: insufficientLamports
+        ? `Insufficient SOL lamports for transaction fees or PDA rent (SystemProgram Custom(${code})).`
+        : `Runtime instruction rejected with non-ZNR402 error ${code}.`,
     };
   }
 
   return {
     errorCode: "SimulationRejected",
     errorNumber: null,
-    errorMessage: "Rejected deterministically by Solana validator runtime.",
+    errorMessage: "Rejected by Solana runtime before ZNR402 policy evaluation.",
   };
 }

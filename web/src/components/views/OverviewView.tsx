@@ -45,6 +45,7 @@ export function OverviewView({ onNavigate }: OverviewViewProps) {
 
   const {
     faucetMeta,
+    faucetMetaLoading,
     sessionAgentAddress,
     vaultLoading,
     isVaultInitialized,
@@ -76,6 +77,7 @@ export function OverviewView({ onNavigate }: OverviewViewProps) {
     );
   }
 
+  const faucetUnavailable = !faucetMetaLoading && !faucetMeta.configured;
   const byteCount = utf8ByteLength(vaultName);
   const solDisplay =
     solBalanceFormatted !== null
@@ -123,6 +125,34 @@ export function OverviewView({ onNavigate }: OverviewViewProps) {
         <div className="flex flex-wrap items-center gap-2">
           {!canSignAnchorTransactions ? (
             <>
+              {isVaultInitialized ? (
+                <Button
+                  variant={
+                    vaultDusdcRaw && vaultDusdcRaw > 0n ? "secondary" : "primary"
+                  }
+                  size="sm"
+                  loading={actionPending === "faucet"}
+                  disabled={actionPending !== null || faucetUnavailable}
+                  onClick={() => {
+                    void mintJudgeDusdc();
+                  }}
+                >
+                  {actionPending === "faucet"
+                    ? m.common.minting
+                    : m.common.mint100Dusdc}
+                </Button>
+              ) : null}
+
+              {isVaultInitialized && isPollarAuthenticated && vaultPreview ? (
+                <PollarFundVaultButton
+                  vaultTokenAccount={vaultPreview.vaultTokenAccount}
+                  dusdcMint={faucetMeta.dusdcMint}
+                  onSettled={() => {
+                    void refreshVaultState({ bypassCache: true });
+                  }}
+                />
+              ) : null}
+
               {isPollarConfigured || isPollarAuthenticated ? (
                 <Button variant="secondary" size="sm" onClick={openPollarRamp}>
                   {m.overview.fundWallet}
@@ -159,7 +189,7 @@ export function OverviewView({ onNavigate }: OverviewViewProps) {
                 }
                 size="sm"
                 loading={actionPending === "faucet"}
-                disabled={actionPending !== null}
+                disabled={actionPending !== null || faucetUnavailable}
                 onClick={() => {
                   void mintJudgeDusdc();
                 }}
@@ -174,7 +204,7 @@ export function OverviewView({ onNavigate }: OverviewViewProps) {
                   vaultTokenAccount={vaultPreview.vaultTokenAccount}
                   dusdcMint={faucetMeta.dusdcMint}
                   onSettled={() => {
-                    void refreshVaultState();
+                    void refreshVaultState({ bypassCache: true });
                   }}
                 />
               ) : null}
@@ -209,6 +239,15 @@ export function OverviewView({ onNavigate }: OverviewViewProps) {
         signature={lastSignature}
       />
 
+      {isVaultInitialized && faucetUnavailable ? (
+        <div
+          role="status"
+          className="mt-3 border-b border-white/[0.06] pb-3 text-[12px] text-zinc-400"
+        >
+          {m.overview.faucetDisabledNotice}
+        </div>
+      ) : null}
+
       <div className="mt-7 grid grid-cols-1 gap-6 border-y border-white/[0.06] py-6 sm:grid-cols-3">
         <div>
           <div className="text-[12px] text-zinc-500">{m.overview.perTxCap}</div>
@@ -242,7 +281,7 @@ export function OverviewView({ onNavigate }: OverviewViewProps) {
             <button
               type="button"
               onClick={() => {
-                void refreshVaultState();
+                void refreshVaultState({ bypassCache: true });
               }}
               aria-label={m.overview.refreshBalancesAria}
               className="inline-flex h-5 w-5 items-center justify-center rounded text-zinc-500 hover:text-zinc-200"

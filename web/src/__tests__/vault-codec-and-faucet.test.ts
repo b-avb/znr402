@@ -1,6 +1,14 @@
 import * as anchorPkg from "@coral-xyz/anchor";
-import { AEGIS402_IDL } from "@znr402/mcp/idl";
-import { Keypair, PublicKey } from "@solana/web3.js";
+import { AEGIS402_IDL, ZNR402_IDL } from "@znr402/mcp/idl";
+import { deriveVaultAddresses } from "@znr402/mcp/pda";
+import { AEGIS402_PROGRAM_ID } from "@znr402/mcp/types";
+import {
+  Connection,
+  Keypair,
+  PublicKey,
+  SYSVAR_RENT_PUBKEY,
+  SystemProgram,
+} from "@solana/web3.js";
 import bs58 from "bs58";
 import { beforeEach, describe, expect, it } from "vitest";
 import { POST as faucetPostHandler } from "@/app/api/faucet/route";
@@ -12,10 +20,24 @@ import {
   resetFaucetRateLimitsForTests,
 } from "@/lib/server/faucet";
 import {
+  SPL_TOKEN_PROGRAM_ID,
+  buildAddWhitelistEntryInstruction,
+  buildCloseQuarantineInstruction,
+  buildCreateQuarantineRequestInstruction,
+  buildExecuteX402PaymentInstruction,
+  buildInitializeVaultInstruction,
+  buildRemoveWhitelistEntryInstruction,
+  buildResolveQuarantineInstruction,
+  buildSetFreezeInstruction,
+  buildUpdatePolicyInstruction,
+  buildWithdrawOwnerInstruction,
   computeRemainingDailyBudget,
   decodeSplTokenAccount,
   decodeVaultPolicyAccount,
   decodeWhitelistEntryAccount,
+  deriveQuarantinePdaBrowser,
+  deriveReceiptPdaBrowser,
+  deriveWhitelistEntryPdaBrowser,
   encodeAddWhitelistEntryData,
   encodeInitializeVaultData,
   encodeRemoveWhitelistEntryData,
@@ -27,7 +49,13 @@ import {
 const anchor =
   (Reflect.get(anchorPkg, "default") as typeof anchorPkg | undefined) ??
   anchorPkg;
-const { BN, BorshAccountsCoder, BorshInstructionCoder } = anchor;
+const {
+  AnchorProvider,
+  BN,
+  BorshAccountsCoder,
+  BorshInstructionCoder,
+  Program,
+} = anchor;
 
 describe("ZNR402 Vault Borsh Codec (Byte-for-Byte Anchor IDL Equivalence)", () => {
   const ixCoder = new BorshInstructionCoder(
@@ -101,6 +129,356 @@ describe("ZNR402 Vault Borsh Codec (Byte-for-Byte Anchor IDL Equivalence)", () =
     expect(wlDecoded.recipient.toBase58()).toBe(m2.toBase58());
     expect(wlDecoded.addedAt).toBe(1764000123n);
     expect(wlDecoded.bump).toBe(252);
+  });
+
+  it("matches Anchor Program.methods accountsStrict keys (pubkey, isSigner, isWritable) and data across all 10 instructions (W-01)", async () => {
+    const owner = Keypair.generate().publicKey;
+    const agentSigner = Keypair.generate().publicKey;
+    const tokenMint = Keypair.generate().publicKey;
+    const merchant = Keypair.generate().publicKey;
+    const ownerTokenAccount = Keypair.generate().publicKey;
+    const destinationTokenAccount = Keypair.generate().publicKey;
+    const invoiceHash = Uint8Array.from({ length: 32 }, (_, i) => (i + 3) & 0xff);
+
+    const derived = deriveVaultAddresses(
+      owner,
+      "parity-vault",
+      AEGIS402_PROGRAM_ID,
+    );
+    const [whitelistEntry] = deriveWhitelistEntryPdaBrowser(
+      derived.vaultPolicy,
+      merchant,
+      AEGIS402_PROGRAM_ID,
+    );
+    const [paymentReceipt] = deriveReceiptPdaBrowser(
+      derived.vaultPolicy,
+      invoiceHash,
+      AEGIS402_PROGRAM_ID,
+    );
+    const [quarantineRequest] = deriveQuarantinePdaBrowser(
+      derived.vaultPolicy,
+      1n,
+      AEGIS402_PROGRAM_ID,
+    );
+
+    const provider = new AnchorProvider(
+      new Connection("https://api.devnet.solana.com", "confirmed"),
+      {
+        publicKey: owner,
+        signTransaction: async (tx) => tx,
+        signAllTransactions: async (txs) => txs,
+      },
+      { commitment: "confirmed" },
+    );
+    const program = new Program(
+      ZNR402_IDL as unknown as anchorPkg.Idl,
+      provider,
+    );
+
+    const assertKeyParity = (
+      actual: { keys: Array<{ pubkey: PublicKey; isSigner: boolean; isWritable: boolean }>; data: Buffer },
+      expected: { keys: Array<{ pubkey: PublicKey; isSigner: boolean; isWritable: boolean }>; data: Buffer },
+    ) => {
+      expect(actual.data).toEqual(expected.data);
+      expect(actual.keys.length).toBe(expected.keys.length);
+      for (let i = 0; i < expected.keys.length; i++) {
+        expect(actual.keys[i]!.pubkey.toBase58()).toBe(
+          expected.keys[i]!.pubkey.toBase58(),
+        );
+        expect(actual.keys[i]!.isSigner).toBe(expected.keys[i]!.isSigner);
+        expect(actual.keys[i]!.isWritable).toBe(expected.keys[i]!.isWritable);
+      }
+    };
+
+    // 1. initialize_vault
+    assertKeyParity(
+      buildInitializeVaultInstruction({
+        owner,
+        tokenMint,
+        vaultName: "parity-vault",
+        agentSigner,
+        maxPerTx: 5_000_000n,
+        dailyCap: 25_000_000n,
+        initialWhitelist: [merchant],
+        programId: AEGIS402_PROGRAM_ID,
+      }),
+      await program.methods
+        .initializeVault!(
+          "parity-vault",
+          agentSigner,
+          new BN("5000000"),
+          new BN("25000000"),
+          [merchant],
+        )
+        .accountsStrict({
+          owner,
+          tokenMint,
+          vaultPolicy: derived.vaultPolicy,
+          vaultAuthority: derived.vaultAuthority,
+          vaultTokenAccount: derived.vaultTokenAccount,
+          tokenProgram: SPL_TOKEN_PROGRAM_ID,
+          systemProgram: SystemProgram.programId,
+          rent: SYSVAR_RENT_PUBKEY,
+        })
+        .instruction(),
+    );
+
+    // 2. update_policy
+    assertKeyParity(
+      buildUpdatePolicyInstruction({
+        owner,
+        vaultPolicy: derived.vaultPolicy,
+        newAgentSigner: agentSigner,
+        newMaxPerTx: 6_000_000n,
+        newDailyCap: 30_000_000n,
+        newWhitelist: [merchant],
+        programId: AEGIS402_PROGRAM_ID,
+      }),
+      await program.methods
+        .updatePolicy!(
+          agentSigner,
+          new BN("6000000"),
+          new BN("30000000"),
+          [merchant],
+        )
+        .accountsStrict({
+          owner,
+          vaultPolicy: derived.vaultPolicy,
+        })
+        .instruction(),
+    );
+
+    // 3. set_freeze
+    assertKeyParity(
+      buildSetFreezeInstruction({
+        owner,
+        vaultPolicy: derived.vaultPolicy,
+        isFrozen: true,
+        programId: AEGIS402_PROGRAM_ID,
+      }),
+      await program.methods
+        .setFreeze!(true)
+        .accountsStrict({
+          owner,
+          vaultPolicy: derived.vaultPolicy,
+        })
+        .instruction(),
+    );
+
+    // 4. withdraw_owner
+    assertKeyParity(
+      buildWithdrawOwnerInstruction({
+        owner,
+        vaultPolicy: derived.vaultPolicy,
+        vaultAuthority: derived.vaultAuthority,
+        vaultTokenAccount: derived.vaultTokenAccount,
+        ownerTokenAccount,
+        amount: 2_000_000n,
+        programId: AEGIS402_PROGRAM_ID,
+      }),
+      await program.methods
+        .withdrawOwner!(new BN("2000000"))
+        .accountsStrict({
+          owner,
+          vaultPolicy: derived.vaultPolicy,
+          vaultAuthority: derived.vaultAuthority,
+          vaultTokenAccount: derived.vaultTokenAccount,
+          ownerTokenAccount,
+          tokenProgram: SPL_TOKEN_PROGRAM_ID,
+        })
+        .instruction(),
+    );
+
+    // 5. add_whitelist_entry
+    assertKeyParity(
+      buildAddWhitelistEntryInstruction({
+        owner,
+        vaultPolicy: derived.vaultPolicy,
+        whitelistEntry,
+        recipient: merchant,
+        programId: AEGIS402_PROGRAM_ID,
+      }),
+      await program.methods
+        .addWhitelistEntry!(merchant)
+        .accountsStrict({
+          owner,
+          vaultPolicy: derived.vaultPolicy,
+          whitelistEntry,
+          systemProgram: SystemProgram.programId,
+        })
+        .instruction(),
+    );
+
+    // 6. remove_whitelist_entry (W-01: vaultPolicy MUST be isWritable: true)
+    const removeIx = buildRemoveWhitelistEntryInstruction({
+      owner,
+      vaultPolicy: derived.vaultPolicy,
+      whitelistEntry,
+      programId: AEGIS402_PROGRAM_ID,
+    });
+    expect(removeIx.keys[1]?.isWritable).toBe(true);
+    assertKeyParity(
+      removeIx,
+      await program.methods
+        .removeWhitelistEntry!()
+        .accountsStrict({
+          owner,
+          vaultPolicy: derived.vaultPolicy,
+          whitelistEntry,
+        })
+        .instruction(),
+    );
+
+    // 7. execute_x402_payment (None and Some)
+    assertKeyParity(
+      buildExecuteX402PaymentInstruction({
+        agentSigner,
+        vaultPolicy: derived.vaultPolicy,
+        vaultAuthority: derived.vaultAuthority,
+        vaultTokenAccount: derived.vaultTokenAccount,
+        recipient: merchant,
+        destinationTokenAccount,
+        paymentReceipt,
+        amount: 2_000_000n,
+        invoiceHash,
+        resourceUri: "/api/x402/alpha-feed",
+        whitelistEntry: null,
+        programId: AEGIS402_PROGRAM_ID,
+      }),
+      await program.methods
+        .executeX402Payment!(
+          new BN("2000000"),
+          Array.from(invoiceHash),
+          "/api/x402/alpha-feed",
+        )
+        .accountsStrict({
+          agentSigner,
+          vaultPolicy: derived.vaultPolicy,
+          vaultAuthority: derived.vaultAuthority,
+          vaultTokenAccount: derived.vaultTokenAccount,
+          recipient: merchant,
+          destinationTokenAccount,
+          paymentReceipt,
+          tokenProgram: SPL_TOKEN_PROGRAM_ID,
+          systemProgram: SystemProgram.programId,
+          whitelistEntry: null as unknown as PublicKey,
+        })
+        .instruction(),
+    );
+
+    assertKeyParity(
+      buildExecuteX402PaymentInstruction({
+        agentSigner,
+        vaultPolicy: derived.vaultPolicy,
+        vaultAuthority: derived.vaultAuthority,
+        vaultTokenAccount: derived.vaultTokenAccount,
+        recipient: merchant,
+        destinationTokenAccount,
+        paymentReceipt,
+        amount: 2_000_000n,
+        invoiceHash,
+        resourceUri: "/api/x402/alpha-feed",
+        whitelistEntry,
+        programId: AEGIS402_PROGRAM_ID,
+      }),
+      await program.methods
+        .executeX402Payment!(
+          new BN("2000000"),
+          Array.from(invoiceHash),
+          "/api/x402/alpha-feed",
+        )
+        .accountsStrict({
+          agentSigner,
+          vaultPolicy: derived.vaultPolicy,
+          vaultAuthority: derived.vaultAuthority,
+          vaultTokenAccount: derived.vaultTokenAccount,
+          recipient: merchant,
+          destinationTokenAccount,
+          paymentReceipt,
+          tokenProgram: SPL_TOKEN_PROGRAM_ID,
+          systemProgram: SystemProgram.programId,
+          whitelistEntry,
+        })
+        .instruction(),
+    );
+
+    // 8. create_quarantine_request
+    assertKeyParity(
+      buildCreateQuarantineRequestInstruction({
+        agentSigner,
+        vaultPolicy: derived.vaultPolicy,
+        proposedRecipient: merchant,
+        quarantineRequest,
+        requestId: 1n,
+        amount: 98_000_000n,
+        invoiceHash,
+        reason: "exceeds cap",
+        programId: AEGIS402_PROGRAM_ID,
+      }),
+      await program.methods
+        .createQuarantineRequest!(
+          new BN("1"),
+          new BN("98000000"),
+          Array.from(invoiceHash),
+          "exceeds cap",
+        )
+        .accountsStrict({
+          agentSigner,
+          vaultPolicy: derived.vaultPolicy,
+          proposedRecipient: merchant,
+          quarantineRequest,
+          systemProgram: SystemProgram.programId,
+        })
+        .instruction(),
+    );
+
+    // 9. resolve_quarantine
+    assertKeyParity(
+      buildResolveQuarantineInstruction({
+        owner,
+        vaultPolicy: derived.vaultPolicy,
+        vaultAuthority: derived.vaultAuthority,
+        vaultTokenAccount: derived.vaultTokenAccount,
+        quarantineRequest,
+        destinationTokenAccount,
+        approve: false,
+        freezeAgentOnReject: true,
+        invoiceHash,
+        programId: AEGIS402_PROGRAM_ID,
+      }),
+      await program.methods
+        .resolveQuarantine!(false, true)
+        .accountsStrict({
+          owner,
+          vaultPolicy: derived.vaultPolicy,
+          vaultAuthority: derived.vaultAuthority,
+          vaultTokenAccount: derived.vaultTokenAccount,
+          quarantineRequest,
+          destinationTokenAccount,
+          tokenProgram: SPL_TOKEN_PROGRAM_ID,
+          paymentReceipt,
+          systemProgram: SystemProgram.programId,
+        })
+        .instruction(),
+    );
+
+    // 10. close_quarantine
+    assertKeyParity(
+      buildCloseQuarantineInstruction({
+        owner,
+        vaultPolicy: derived.vaultPolicy,
+        quarantineRequest,
+        programId: AEGIS402_PROGRAM_ID,
+      }),
+      await program.methods
+        .closeQuarantine!()
+        .accountsStrict({
+          owner,
+          vaultPolicy: derived.vaultPolicy,
+          quarantineRequest,
+        })
+        .instruction(),
+    );
   });
 
   it("decodes Anchor BorshAccountsCoder VaultPolicy payloads, enforces fatal UTF-8 & canonical bools (R1-B2), and validates 165-byte SPL Token accounts (R1-B1)", async () => {

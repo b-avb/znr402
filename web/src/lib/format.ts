@@ -105,3 +105,24 @@ export function explorerTxUrl(
 export function utf8ByteLength(input: string): number {
   return new TextEncoder().encode(input).byteLength;
 }
+
+export function truncateUtf8Bytes(input: string, maxBytes: number): string {
+  if (maxBytes <= 0 || input.length === 0) {
+    return "";
+  }
+  const encoder = new TextEncoder();
+  if (encoder.encode(input).byteLength <= maxBytes) {
+    return input;
+  }
+  let out = "";
+  let usedBytes = 0;
+  for (const ch of input) {
+    const chBytes = encoder.encode(ch).byteLength;
+    if (usedBytes + chBytes > maxBytes) {
+      break;
+    }
+    out += ch;
+    usedBytes += chBytes;
+  }
+  return out;
+}

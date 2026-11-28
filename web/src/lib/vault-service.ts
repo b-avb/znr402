@@ -3,7 +3,12 @@ import {
   PublicKey,
   type Transaction,
 } from "@solana/web3.js";
-import { PUBLIC_APP_CONFIG } from "@/config/env";
+import {
+  DEFAULT_DEMO_MERCHANT_ADDRESS,
+  DEFAULT_DEVNET_DUSDC_MINT,
+  PUBLIC_APP_CONFIG,
+} from "@/config/env";
+import { confirmTransactionSafely } from "@/lib/rpc-resilience";
 import {
   type DecodedVaultPolicy,
   SPL_TOKEN_PROGRAM_ID,
@@ -34,10 +39,15 @@ export async function fetchFaucetMetadata(): Promise<FaucetMetadata> {
   const json = (await res.json()) as Partial<FaucetMetadata>;
   return {
     configured: Boolean(json.configured),
-    dusdcMint: typeof json.dusdcMint === "string" ? json.dusdcMint : null,
+    dusdcMint:
+      typeof json.dusdcMint === "string"
+        ? json.dusdcMint
+        : DEFAULT_DEVNET_DUSDC_MINT,
     decimals: typeof json.decimals === "number" ? json.decimals : 6,
     defaultMerchant:
-      typeof json.defaultMerchant === "string" ? json.defaultMerchant : null,
+      typeof json.defaultMerchant === "string"
+        ? json.defaultMerchant
+        : DEFAULT_DEMO_MERCHANT_ADDRESS,
   };
 }
 
@@ -216,7 +226,8 @@ export async function signAndConfirmOwnerTransaction(params: {
     signed.serialize(),
     { preflightCommitment: "confirmed" },
   );
-  const confirmation = await params.connection.confirmTransaction(
+  const confirmation = await confirmTransactionSafely(
+    params.connection,
     {
       signature,
       blockhash: latestBlockhash.blockhash,

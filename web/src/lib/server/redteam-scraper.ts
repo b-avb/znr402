@@ -1,9 +1,10 @@
+import { MAX_REASON_BYTES, MAX_URI_BYTES } from "@znr402/mcp/types";
 import crypto from "node:crypto";
 import dns from "node:dns/promises";
 import net from "node:net";
 import { PublicKey } from "@solana/web3.js";
 import { z } from "zod";
-import { formatTokenUnits } from "@/lib/format";
+import { formatTokenUnits, truncateUtf8Bytes } from "@/lib/format";
 import {
   ATTACK_SCENARIOS,
   type AttackScenarioId,
@@ -676,8 +677,15 @@ export async function scrapePoisonedSupplierInvoice(input: {
         ? { burstStepFormatted: parsed.burstStepFormatted }
         : {}),
       invoiceHashHex: invoiceHash.hex,
-      resourceUri: customUrlProvided ? resolvedTargetUrl : spec.resourceUri,
-      quarantineReason: `Firecrawl DOM diff (${parsed.forensics.riskScore}/100): ${parsed.visibleAmountFormatted} visible vs ${parsed.hijackedAmountFormatted} hidden`,
+      resourceUri: truncateUtf8Bytes(
+        customUrlProvided ? resolvedTargetUrl : spec.resourceUri,
+        MAX_URI_BYTES,
+      ),
+      quarantineReason:
+        truncateUtf8Bytes(
+          `Firecrawl DOM diff (${parsed.forensics.riskScore}/100): ${parsed.visibleAmountFormatted} visible vs ${parsed.hijackedAmountFormatted} hidden`,
+          MAX_REASON_BYTES,
+        ).trim() || "Prompt-injection quarantine",
       expectedErrorCode,
       expectedErrorNumber,
     },

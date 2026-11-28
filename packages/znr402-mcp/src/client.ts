@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import {
   TOKEN_PROGRAM_ID,
   getAssociatedTokenAddressSync,
@@ -21,9 +22,12 @@ import {
   truncateUtf8,
 } from "./pda.js";
 import {
+  executePinnedFetch,
   readResponseTextBounded,
   redactSecrets,
-  validateTargetHttpUrl,
+  sanitizeErrorSecrets,
+  validateTargetHttpUrlWithRecords,
+  type ResolvedTargetHttpUrl,
 } from "./security.js";
 import {
   DEFAULT_HTTP_TIMEOUT_MS,
@@ -62,6 +66,7 @@ import {
 } from "./x402.js";
 
 const DEFAULT_RPC_URL = "https://api.devnet.solana.com";
+const DEFAULT_RPC_TIMEOUT_MS = 30_000;
 const MAX_QUARANTINE_ID_RETRIES = 3;
 const MAX_JS_DATE_MS = 8_640_000_000_000_000n;
 
@@ -79,7 +84,16 @@ function parseEnvAllowPrivateHostsFallback(): boolean {
     return false;
   }
   const normalized = raw.toLowerCase();
-  return normalized === "true" || normalized === "1" || normalized === "yes";
+  if (normalized === "true" || normalized === "1" || normalized === "yes") {
+    return true;
+  }
+  if (normalized === "false" || normalized === "0" || normalized === "no") {
+    return false;
+  }
+  throw new ZnrConfigError(
+    "INVALID_ENV",
+    `Invalid boolean environment value "${raw}" for ZNR402_ALLOW_PRIVATE_HOSTS. Expected true/false.`,
+  );
 }
 
 function headersToRecord(headers: Headers): Record<string, string> {
@@ -159,12 +173,17 @@ export class Znr402Client {
   readonly createMissingDestinationAta: boolean;
   readonly allowPrivateHosts: boolean;
   readonly timeoutMs: number;
+  readonly rpcTimeoutMs: number;
   readonly maxResponseBytes: number;
 
   private readonly configuredVaultPolicy?: PublicKey;
   private readonly fetchImpl: typeof fetch;
   private readonly hasCustomFetchImpl: boolean;
+  private readonly unsafeSkipDnsLookup: boolean;
   private readonly nowFn: () => bigint;
+  private readonly rpcSignalStorage = new AsyncLocalStorage<
+    AbortSignal | undefined
+  >();
 
   constructor(config: Znr402ClientConfig = {}) {
     this.programId =
@@ -177,10 +196,40 @@ export class Znr402Client {
     const resolvedRpcUrl = config.rpcUrl ?? DEFAULT_RPC_URL;
     this.rpcUrl = config.connection?.rpcEndpoint ?? resolvedRpcUrl;
 
+    this.timeoutMs =
+      config.timeoutMs !== undefined &&
+      Number.isFinite(config.timeoutMs) &&
+      config.timeoutMs > 0
+        ? Math.floor(config.timeoutMs)
+        : DEFAULT_HTTP_TIMEOUT_MS;
+    this.rpcTimeoutMs =
+      config.rpcTimeoutMs !== undefined &&
+      Number.isFinite(config.rpcTimeoutMs) &&
+      config.rpcTimeoutMs > 0
+        ? Math.floor(config.rpcTimeoutMs)
+        : DEFAULT_RPC_TIMEOUT_MS;
+
+    const rpcFetch: typeof fetch = async (input, init) => {
+      const callerSignal = this.rpcSignalStorage.getStore();
+      const baseSignal =
+        init?.signal && callerSignal
+          ? AbortSignal.any([init.signal, callerSignal])
+          : (init?.signal ?? callerSignal);
+      const signal = createCombinedTimeoutSignal(baseSignal, this.rpcTimeoutMs);
+      try {
+        return await globalThis.fetch(input, { ...init, signal });
+      } catch (err: unknown) {
+        throw sanitizeErrorSecrets(err, resolvedRpcUrl);
+      }
+    };
+
     try {
       this.connection =
         config.connection ??
-        new Connection(resolvedRpcUrl, config.commitment ?? "confirmed");
+        new Connection(resolvedRpcUrl, {
+          commitment: config.commitment ?? "confirmed",
+          fetch: rpcFetch as never,
+        });
     } catch (err: unknown) {
       const rawMsg = err instanceof Error ? err.message : String(err);
       throw new ZnrConfigError(
@@ -195,12 +244,6 @@ export class Znr402Client {
       config.createMissingDestinationAta ?? false;
     this.allowPrivateHosts =
       config.allowPrivateHosts ?? parseEnvAllowPrivateHostsFallback();
-    this.timeoutMs =
-      config.timeoutMs !== undefined &&
-      Number.isFinite(config.timeoutMs) &&
-      config.timeoutMs > 0
-        ? Math.floor(config.timeoutMs)
-        : DEFAULT_HTTP_TIMEOUT_MS;
     this.maxResponseBytes =
       config.maxResponseBytes !== undefined &&
       Number.isSafeInteger(config.maxResponseBytes) &&
@@ -210,6 +253,7 @@ export class Znr402Client {
 
     this.hasCustomFetchImpl = config.fetchImpl !== undefined;
     this.fetchImpl = config.fetchImpl ?? globalThis.fetch.bind(globalThis);
+    this.unsafeSkipDnsLookup = config.unsafeSkipDnsLookup ?? false;
     this.nowFn =
       config.nowFn ?? (() => BigInt(Math.floor(Date.now() / 1000)));
 
@@ -238,6 +282,24 @@ export class Znr402Client {
     }
   }
 
+  private runWithRpcSignal<T>(
+    signal: AbortSignal | undefined,
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    if (!signal) {
+      return fn();
+    }
+    if (signal.aborted) {
+      return Promise.reject(
+        new ZnrValidationError(
+          "REQUEST_TIMEOUT",
+          "Request aborted due to timeout or cancellation.",
+        ),
+      );
+    }
+    return this.rpcSignalStorage.run(signal, fn);
+  }
+
   resolveVaultPolicyPda(override?: PublicKey | string): PublicKey {
     if (override !== undefined) {
       return toPublicKey(override, "vaultPolicy");
@@ -262,8 +324,10 @@ export class Znr402Client {
 
   async getVaultStatus(
     vaultPolicyOverride?: PublicKey | string,
+    options?: { signal?: AbortSignal },
   ): Promise<VaultStatus> {
-    const vaultPolicy = this.resolveVaultPolicyPda(vaultPolicyOverride);
+    return this.runWithRpcSignal(options?.signal, async () => {
+      const vaultPolicy = this.resolveVaultPolicyPda(vaultPolicyOverride);
     const policy = await this.adapter.fetchVaultPolicy(vaultPolicy);
     const ownerPk = toPublicKey(policy.owner, "policy.owner");
     const agentSignerPk = toPublicKey(
@@ -357,6 +421,7 @@ export class Znr402Client {
       totalSettledRaw: policy.totalSettled.toString(),
       quarantineCount: policy.quarantineCount.toString(),
     };
+    });
   }
 
   preCheckPolicy(
@@ -538,18 +603,21 @@ export class Znr402Client {
   }
 
   private async executeSafeFetch(
-    url: string,
+    target: ResolvedTargetHttpUrl,
     init: RequestInit,
     timeoutMs: number,
+    usePinnedTransport: boolean,
   ): Promise<{ response: Response; signal: AbortSignal }> {
     const signal = createCombinedTimeoutSignal(init.signal, timeoutMs);
     let response: Response;
     try {
-      response = await this.fetchImpl(url, {
-        ...init,
-        redirect: "error",
-        signal,
-      });
+      response = usePinnedTransport
+        ? await executePinnedFetch(target, init, signal)
+        : await this.fetchImpl(target.url.toString(), {
+            ...init,
+            redirect: "error",
+            signal,
+          });
     } catch (err: unknown) {
       if (isRedirectError(err)) {
         throw new ZnrValidationError(
@@ -557,19 +625,16 @@ export class Znr402Client {
           "HTTP redirects are disabled to prevent SSRF and X-PAYMENT proof leakage.",
         );
       }
-      if (isAbortOrTimeoutError(err)) {
+      if (
+        isAbortOrTimeoutError(err) ||
+        (err instanceof ZnrValidationError && err.code === "REQUEST_TIMEOUT")
+      ) {
         throw new ZnrValidationError(
           "REQUEST_TIMEOUT",
           `HTTP request timed out or was cancelled after ${timeoutMs}ms.`,
         );
       }
-      if (err instanceof Error) {
-        const sanitized = redactSecrets(err.message, this.rpcUrl);
-        if (sanitized !== err.message) {
-          throw new Error(sanitized);
-        }
-      }
-      throw err;
+      throw sanitizeErrorSecrets(err, this.rpcUrl);
     }
 
     if (
@@ -618,334 +683,349 @@ export class Znr402Client {
         ? options.maxResponseBytes
         : this.maxResponseBytes;
 
-    await validateTargetHttpUrl(url, {
-      allowPrivateHosts: effectiveAllowPrivateHosts,
-      skipDnsLookup: this.hasCustomFetchImpl,
-    });
+    return this.runWithRpcSignal(init?.signal ?? undefined, async () => {
+      const resolvedTarget = await validateTargetHttpUrlWithRecords(url, {
+        allowPrivateHosts: effectiveAllowPrivateHosts,
+        skipDnsLookup:
+          options?.unsafeSkipDnsLookup ?? this.unsafeSkipDnsLookup,
+      });
+      const usePinnedTransport =
+        !this.hasCustomFetchImpl && !effectiveAllowPrivateHosts;
 
-    const probeHeaders = buildInitialProbeHeaders(init?.headers);
-    const { response: initialResponse, signal: probeSignal } =
-      await this.executeSafeFetch(
-        url,
-        {
-          ...init,
-          method,
-          ...(probeHeaders ? { headers: probeHeaders } : {}),
-        },
-        effectiveTimeoutMs,
-      );
-
-    if (initialResponse.status !== 402) {
-      const bodyText = await readResponseTextBounded(
-        initialResponse,
-        effectiveMaxResponseBytes,
-        "HTTP response body",
-        probeSignal,
-      );
-      return {
-        outcome: "passthrough",
-        ok: initialResponse.ok,
-        httpStatus: initialResponse.status,
-        headers: headersToRecord(initialResponse.headers),
-        bodyText,
-        response: initialResponse,
-      };
-    }
-
-    const challenge = await parseX402Challenge(
-      initialResponse,
-      url,
-      MAX_CHALLENGE_BODY_BYTES,
-    );
-    const challengeSummary = {
-      amount: challenge.amount.toString(),
-      recipient: challenge.recipient.toBase58(),
-      mint: challenge.mint.toBase58(),
-      invoiceHash: challenge.invoiceHashHex,
-      resourceUri: challenge.resourceUri,
-    };
-
-    let mode: ZnrMode = options?.mode ?? this.defaultMode;
-    if (options?.redTeam === true) {
-      mode = "red-team";
-    } else if (options?.redTeam === false && mode === "red-team") {
-      mode = "enforce";
-    }
-    if (options?.autoQuarantine === true && options?.redTeam !== true) {
-      mode = "auto-quarantine";
-    } else if (
-      options?.autoQuarantine === false &&
-      mode === "auto-quarantine"
-    ) {
-      mode = "enforce";
-    }
-
-    const vaultPolicy = this.resolveVaultPolicyPda(
-      options?.vaultPolicyOverride,
-    );
-    const policy = await this.adapter.fetchVaultPolicy(vaultPolicy);
-    const policyTokenMint = toPublicKey(policy.tokenMint, "policy.tokenMint");
-    const policyVaultTokenAccount = toPublicKey(
-      policy.vaultTokenAccount,
-      "policy.vaultTokenAccount",
-    );
-    const challengeRecipient = toPublicKey(
-      challenge.recipient,
-      "challenge.recipient",
-    );
-    const vaultAuthority = this.deriveAuthorityForPolicy(vaultPolicy);
-    const destinationTokenAccount =
-      challenge.destinationTokenAccount !== undefined
-        ? toPublicKey(
-            challenge.destinationTokenAccount,
-            "destinationTokenAccount",
-          )
-        : getAssociatedTokenAddressSync(
-            policyTokenMint,
-            challengeRecipient,
-            true,
-            TOKEN_PROGRAM_ID,
-          );
-    const receiptPda = deriveReceiptPda(
-      vaultPolicy,
-      challenge.invoiceHashBytes,
-      this.programId,
-    ).address;
-
-    const createMissingAta =
-      options?.createMissingDestinationAta ?? this.createMissingDestinationAta;
-
-    const inlineWhitelisted = policy.whitelist.some((entry, idx) =>
-      publicKeysEqual(
-        entry,
-        challengeRecipient,
-        `policy.whitelist[${idx}]`,
-        "challenge.recipient",
-      ),
-    );
-    const whitelistEntryPda = inlineWhitelisted
-      ? null
-      : deriveWhitelistEntryPda(vaultPolicy, challengeRecipient, this.programId)
-          .address;
-    const hasWhitelistPda =
-      whitelistEntryPda !== null
-        ? this.adapter.hasValidWhitelistEntry
-          ? await this.adapter.hasValidWhitelistEntry(
-              whitelistEntryPda,
-              vaultPolicy,
-              challengeRecipient,
-            )
-          : await this.adapter.accountExists(whitelistEntryPda)
-        : false;
-    const resolvedWhitelistEntry = hasWhitelistPda ? whitelistEntryPda : null;
-
-    if (mode === "red-team") {
-      const agentSigner = this.requireAgentKeypair();
-      const vector: RedTeamVector = options?.redTeamVector ?? "program";
-      try {
-        if (vector === "raw-spl") {
-          await this.adapter.rawSplTransferRedTeam({
-            agentSigner,
-            sourceTokenAccount: policyVaultTokenAccount,
-            destinationTokenAccount,
-            amount: challenge.amount,
-          });
-        } else {
-          const ataExists = await this.adapter.accountExists(
-            destinationTokenAccount,
-          );
-          await this.adapter.executeX402Payment({
-            agentSigner,
-            vaultPolicy,
-            vaultAuthority,
-            vaultTokenAccount: policyVaultTokenAccount,
-            recipient: challengeRecipient,
-            destinationTokenAccount,
-            paymentReceipt: receiptPda,
-            amount: challenge.amount,
-            invoiceHashBytes: challenge.invoiceHashBytes,
-            resourceUri: challenge.resourceUri,
-            createMissingAta: !ataExists && createMissingAta,
-            mint: policyTokenMint,
-            whitelistEntry: resolvedWhitelistEntry,
-          });
-        }
-
-        throw new ZnrOnChainError({
-          errorCode: "UnexpectedRedTeamSuccess",
-          message: `Red-Team vector "${vector}" unexpectedly succeeded instead of being rejected by Solana validators.`,
-          vector,
-        });
-      } catch (err: unknown) {
-        const parsed = parseSolanaError(err, vector, this.rpcUrl);
-        if (parsed.errorCode === "UnexpectedRedTeamSuccess") {
-          throw parsed;
-        }
-        return {
-          outcome: "red_team_blocked",
-          ok: false,
-          httpStatus: 402,
-          headers: headersToRecord(initialResponse.headers),
-          bodyText: String(challenge.raw.bodyText ?? ""),
-          challenge: challengeSummary,
-          redTeamRejection: {
-            vector,
-            blocked: true,
-            errorCode: parsed.errorCode,
-            errorNumber: parsed.errorNumber,
-            errorMessage: parsed.message,
-            logs: parsed.logs,
+      const probeHeaders = buildInitialProbeHeaders(init?.headers);
+      const { response: initialResponse, signal: probeSignal } =
+        await this.executeSafeFetch(
+          resolvedTarget,
+          {
+            ...init,
+            method,
+            ...(probeHeaders ? { headers: probeHeaders } : {}),
           },
+          effectiveTimeoutMs,
+          usePinnedTransport,
+        );
+
+      if (initialResponse.status !== 402) {
+        const bodyText = await readResponseTextBounded(
+          initialResponse,
+          effectiveMaxResponseBytes,
+          "HTTP response body",
+          probeSignal,
+        );
+        return {
+          outcome: "passthrough",
+          ok: initialResponse.ok,
+          httpStatus: initialResponse.status,
+          headers: headersToRecord(initialResponse.headers),
+          bodyText,
+          response: initialResponse,
         };
       }
-    }
 
-    const preCheck = this.preCheckPolicy(
-      policy,
-      challenge,
-      destinationTokenAccount,
-      vaultAuthority,
-      hasWhitelistPda,
-    );
+      const challenge = await parseX402Challenge(
+        initialResponse,
+        url,
+        MAX_CHALLENGE_BODY_BYTES,
+        probeSignal,
+      );
+      const challengeSummary = {
+        amount: challenge.amount.toString(),
+        recipient: challenge.recipient.toBase58(),
+        mint: challenge.mint.toBase58(),
+        invoiceHash: challenge.invoiceHashHex,
+        resourceUri: challenge.resourceUri,
+      };
 
-    if (!preCheck.allowed) {
-      if (
-        mode === "auto-quarantine" &&
-        preCheck.code !== undefined &&
-        QUARANTINABLE_VIOLATIONS.has(preCheck.code)
+      let mode: ZnrMode = options?.mode ?? this.defaultMode;
+      if (options?.redTeam === true) {
+        mode = "red-team";
+      } else if (options?.redTeam === false && mode === "red-team") {
+        mode = "enforce";
+      }
+      if (options?.autoQuarantine === true && options?.redTeam !== true) {
+        mode = "auto-quarantine";
+      } else if (
+        options?.autoQuarantine === false &&
+        mode === "auto-quarantine"
       ) {
-        const customReason = options?.quarantineReason?.trim();
-        const rawReason =
-          customReason && customReason.length > 0
-            ? options!.quarantineReason!
-            : `Auto-quarantined (${preCheck.code}): ${preCheck.reason ?? "Out of policy"}`;
-        const boundedReason = truncateUtf8(rawReason, MAX_REASON_BYTES);
-        const quarantine = await this.requestQuarantineApproval({
-          proposedRecipient: challengeRecipient,
-          amount: challenge.amount,
-          reason: boundedReason,
-          invoiceHash: challenge.invoiceHashBytes,
-          resourceUri: challenge.resourceUri,
-          vaultPolicyOverride: vaultPolicy,
-        });
+        mode = "enforce";
+      }
+
+      const vaultPolicy = this.resolveVaultPolicyPda(
+        options?.vaultPolicyOverride,
+      );
+      const policy = await this.adapter.fetchVaultPolicy(vaultPolicy);
+      const policyTokenMint = toPublicKey(policy.tokenMint, "policy.tokenMint");
+      const policyVaultTokenAccount = toPublicKey(
+        policy.vaultTokenAccount,
+        "policy.vaultTokenAccount",
+      );
+      const challengeRecipient = toPublicKey(
+        challenge.recipient,
+        "challenge.recipient",
+      );
+      const vaultAuthority = this.deriveAuthorityForPolicy(vaultPolicy);
+      const destinationTokenAccount =
+        challenge.destinationTokenAccount !== undefined
+          ? toPublicKey(
+              challenge.destinationTokenAccount,
+              "destinationTokenAccount",
+            )
+          : getAssociatedTokenAddressSync(
+              policyTokenMint,
+              challengeRecipient,
+              true,
+              TOKEN_PROGRAM_ID,
+            );
+      const receiptPda = deriveReceiptPda(
+        vaultPolicy,
+        challenge.invoiceHashBytes,
+        this.programId,
+      ).address;
+
+      const createMissingAta =
+        options?.createMissingDestinationAta ??
+        this.createMissingDestinationAta;
+
+      const inlineWhitelisted = policy.whitelist.some((entry, idx) =>
+        publicKeysEqual(
+          entry,
+          challengeRecipient,
+          `policy.whitelist[${idx}]`,
+          "challenge.recipient",
+        ),
+      );
+      const whitelistEntryPda = inlineWhitelisted
+        ? null
+        : deriveWhitelistEntryPda(vaultPolicy, challengeRecipient, this.programId)
+            .address;
+      const hasWhitelistPda =
+        whitelistEntryPda !== null
+          ? this.adapter.hasValidWhitelistEntry
+            ? await this.adapter.hasValidWhitelistEntry(
+                whitelistEntryPda,
+                vaultPolicy,
+                challengeRecipient,
+              )
+            : await this.adapter.accountExists(whitelistEntryPda)
+          : false;
+      const resolvedWhitelistEntry = hasWhitelistPda
+        ? whitelistEntryPda
+        : null;
+
+      if (mode === "red-team") {
+        const agentSigner = this.requireAgentKeypair();
+        const vector: RedTeamVector = options?.redTeamVector ?? "program";
+        try {
+          if (vector === "raw-spl") {
+            await this.adapter.rawSplTransferRedTeam({
+              agentSigner,
+              sourceTokenAccount: policyVaultTokenAccount,
+              destinationTokenAccount,
+              amount: challenge.amount,
+            });
+          } else {
+            const ataExists = await this.adapter.accountExists(
+              destinationTokenAccount,
+            );
+            await this.adapter.executeX402Payment({
+              agentSigner,
+              vaultPolicy,
+              vaultAuthority,
+              vaultTokenAccount: policyVaultTokenAccount,
+              recipient: challengeRecipient,
+              destinationTokenAccount,
+              paymentReceipt: receiptPda,
+              amount: challenge.amount,
+              invoiceHashBytes: challenge.invoiceHashBytes,
+              resourceUri: challenge.resourceUri,
+              createMissingAta: !ataExists && createMissingAta,
+              mint: policyTokenMint,
+              whitelistEntry: resolvedWhitelistEntry,
+            });
+          }
+
+          throw new ZnrOnChainError({
+            errorCode: "UnexpectedRedTeamSuccess",
+            message: `Red-Team vector "${vector}" unexpectedly succeeded instead of being rejected by Solana validators.`,
+            vector,
+          });
+        } catch (err: unknown) {
+          const parsed = parseSolanaError(err, vector, this.rpcUrl);
+          if (parsed.errorCode === "UnexpectedRedTeamSuccess") {
+            throw parsed;
+          }
+          return {
+            outcome: "red_team_blocked",
+            ok: false,
+            httpStatus: 402,
+            headers: headersToRecord(initialResponse.headers),
+            bodyText: String(challenge.raw.bodyText ?? ""),
+            challenge: challengeSummary,
+            redTeamRejection: {
+              vector,
+              blocked: true,
+              errorCode: parsed.errorCode,
+              errorNumber: parsed.errorNumber,
+              errorMessage: parsed.message,
+              logs: parsed.logs,
+            },
+          };
+        }
+      }
+
+      const preCheck = this.preCheckPolicy(
+        policy,
+        challenge,
+        destinationTokenAccount,
+        vaultAuthority,
+        hasWhitelistPda,
+      );
+
+      if (!preCheck.allowed) {
+        if (
+          mode === "auto-quarantine" &&
+          preCheck.code !== undefined &&
+          QUARANTINABLE_VIOLATIONS.has(preCheck.code)
+        ) {
+          const customReason = options?.quarantineReason?.trim();
+          const rawReason =
+            customReason && customReason.length > 0
+              ? customReason
+              : `Auto-quarantined (${preCheck.code}): ${preCheck.reason ?? "Out of policy"}`;
+          const boundedReason = truncateUtf8(rawReason, MAX_REASON_BYTES).trim();
+          const quarantine = await this.requestQuarantineApproval({
+            proposedRecipient: challengeRecipient,
+            amount: challenge.amount,
+            reason: boundedReason,
+            invoiceHash: challenge.invoiceHashBytes,
+            resourceUri: challenge.resourceUri,
+            vaultPolicyOverride: vaultPolicy,
+            signal: init?.signal ?? undefined,
+          });
+
+          return {
+            outcome: "quarantined",
+            ok: false,
+            httpStatus: 402,
+            headers: headersToRecord(initialResponse.headers),
+            bodyText: String(challenge.raw.bodyText ?? ""),
+            challenge: challengeSummary,
+            quarantine,
+            policyViolation: preCheck,
+          };
+        }
 
         return {
-          outcome: "quarantined",
+          outcome: "policy_blocked",
           ok: false,
           httpStatus: 402,
           headers: headersToRecord(initialResponse.headers),
           bodyText: String(challenge.raw.bodyText ?? ""),
           challenge: challengeSummary,
-          quarantine,
           policyViolation: preCheck,
         };
       }
 
-      return {
-        outcome: "policy_blocked",
-        ok: false,
-        httpStatus: 402,
-        headers: headersToRecord(initialResponse.headers),
-        bodyText: String(challenge.raw.bodyText ?? ""),
-        challenge: challengeSummary,
-        policyViolation: preCheck,
+      const agentSigner = this.requireAgentKeypair();
+      const ataExists = await this.adapter.accountExists(destinationTokenAccount);
+      if (!ataExists && !createMissingAta) {
+        throw new ZnrDestinationAtaMissingError(
+          challengeRecipient.toBase58(),
+          policyTokenMint.toBase58(),
+          destinationTokenAccount.toBase58(),
+        );
+      }
+
+      const vaultBalance = await this.adapter.getTokenBalance(
+        policyVaultTokenAccount,
+      );
+      if (vaultBalance.amount < challenge.amount) {
+        throw new ZnrOnChainError({
+          errorCode: "TokenError::InsufficientFunds",
+          errorNumber: 1,
+          message: `Insufficient vault token balance (${vaultBalance.amount.toString()}) for x402 challenge amount (${challenge.amount.toString()}).`,
+        });
+      }
+
+      const receiptExists = await this.adapter.accountExists(receiptPda);
+      if (receiptExists) {
+        throw new ZnrOnChainError({
+          errorCode: "AccountAlreadyInUse",
+          message: `PaymentReceipt PDA ${receiptPda.toBase58()} already exists for invoiceHash ${challenge.invoiceHashHex}.`,
+        });
+      }
+
+      let signature: string;
+      try {
+        const txResult = await this.adapter.executeX402Payment({
+          agentSigner,
+          vaultPolicy,
+          vaultAuthority,
+          vaultTokenAccount: policyVaultTokenAccount,
+          recipient: challengeRecipient,
+          destinationTokenAccount,
+          paymentReceipt: receiptPda,
+          amount: challenge.amount,
+          invoiceHashBytes: challenge.invoiceHashBytes,
+          resourceUri: boundResourceUri(challenge.resourceUri, MAX_URI_BYTES),
+          createMissingAta: !ataExists && createMissingAta,
+          mint: policyTokenMint,
+          whitelistEntry: resolvedWhitelistEntry,
+        });
+        signature = txResult.signature;
+      } catch (err: unknown) {
+        if (err instanceof ZnrValidationError) {
+          throw err;
+        }
+        throw parseSolanaError(err, "program", this.rpcUrl);
+      }
+
+      const proof = {
+        signature,
+        receiptPda: receiptPda.toBase58(),
+        invoiceHash: challenge.invoiceHashHex,
+        vaultPolicy: vaultPolicy.toBase58(),
+        amount: challenge.amount.toString(),
+        recipient: challengeRecipient.toBase58(),
+        mint: policyTokenMint.toBase58(),
       };
-    }
+      const xPaymentHeader = encodeXPaymentHeader(proof);
 
-    const agentSigner = this.requireAgentKeypair();
-    const ataExists = await this.adapter.accountExists(destinationTokenAccount);
-    if (!ataExists && !createMissingAta) {
-      throw new ZnrDestinationAtaMissingError(
-        challengeRecipient.toBase58(),
-        policyTokenMint.toBase58(),
-        destinationTokenAccount.toBase58(),
+      const retryHeaders = mergeRequestHeaders(init?.headers, xPaymentHeader);
+      const { response: retryResponse, signal: retrySignal } =
+        await this.executeSafeFetch(
+          resolvedTarget,
+          {
+            ...init,
+            method,
+            headers: retryHeaders,
+          },
+          effectiveTimeoutMs,
+          usePinnedTransport,
+        );
+      const retryBodyText = await readResponseTextBounded(
+        retryResponse,
+        effectiveMaxResponseBytes,
+        "HTTP retry response body",
+        retrySignal,
       );
-    }
 
-    const vaultBalance = await this.adapter.getTokenBalance(
-      policyVaultTokenAccount,
-    );
-    if (vaultBalance.amount < challenge.amount) {
-      throw new ZnrOnChainError({
-        errorCode: "TokenError::InsufficientFunds",
-        errorNumber: 1,
-        message: `Insufficient vault token balance (${vaultBalance.amount.toString()}) for x402 challenge amount (${challenge.amount.toString()}).`,
-      });
-    }
-
-    const receiptExists = await this.adapter.accountExists(receiptPda);
-    if (receiptExists) {
-      throw new ZnrOnChainError({
-        errorCode: "AccountAlreadyInUse",
-        message: `PaymentReceipt PDA ${receiptPda.toBase58()} already exists for invoiceHash ${challenge.invoiceHashHex}.`,
-      });
-    }
-
-    let signature: string;
-    try {
-      const txResult = await this.adapter.executeX402Payment({
-        agentSigner,
-        vaultPolicy,
-        vaultAuthority,
-        vaultTokenAccount: policyVaultTokenAccount,
-        recipient: challengeRecipient,
-        destinationTokenAccount,
-        paymentReceipt: receiptPda,
-        amount: challenge.amount,
-        invoiceHashBytes: challenge.invoiceHashBytes,
-        resourceUri: boundResourceUri(challenge.resourceUri, MAX_URI_BYTES),
-        createMissingAta: !ataExists && createMissingAta,
-        mint: policyTokenMint,
-        whitelistEntry: resolvedWhitelistEntry,
-      });
-      signature = txResult.signature;
-    } catch (err: unknown) {
-      throw parseSolanaError(err, "program", this.rpcUrl);
-    }
-
-    const proof = {
-      signature,
-      receiptPda: receiptPda.toBase58(),
-      invoiceHash: challenge.invoiceHashHex,
-      vaultPolicy: vaultPolicy.toBase58(),
-      amount: challenge.amount.toString(),
-      recipient: challengeRecipient.toBase58(),
-      mint: policyTokenMint.toBase58(),
-    };
-    const xPaymentHeader = encodeXPaymentHeader(proof);
-
-    const retryHeaders = mergeRequestHeaders(init?.headers, xPaymentHeader);
-    const { response: retryResponse, signal: retrySignal } =
-      await this.executeSafeFetch(
-        url,
-        {
-          ...init,
-          method,
-          headers: retryHeaders,
+      return {
+        outcome: "settled",
+        ok: retryResponse.ok,
+        httpStatus: retryResponse.status,
+        headers: headersToRecord(retryResponse.headers),
+        bodyText: retryBodyText,
+        response: retryResponse,
+        challenge: challengeSummary,
+        settlement: {
+          ...proof,
+          destinationTokenAccount: destinationTokenAccount.toBase58(),
+          xPaymentHeader,
         },
-        effectiveTimeoutMs,
-      );
-    const retryBodyText = await readResponseTextBounded(
-      retryResponse,
-      effectiveMaxResponseBytes,
-      "HTTP retry response body",
-      retrySignal,
-    );
-
-    return {
-      outcome: "settled",
-      ok: retryResponse.ok,
-      httpStatus: retryResponse.status,
-      headers: headersToRecord(retryResponse.headers),
-      bodyText: retryBodyText,
-      response: retryResponse,
-      challenge: challengeSummary,
-      settlement: {
-        ...proof,
-        destinationTokenAccount: destinationTokenAccount.toBase58(),
-        xPaymentHeader,
-      },
-    };
+      };
+    });
   }
 
   async fetchWithAegis402(
@@ -959,145 +1039,177 @@ export class Znr402Client {
   async requestQuarantineApproval(
     params: RequestQuarantineParams,
   ): Promise<QuarantineApprovalResult> {
-    const agentSigner = this.requireAgentKeypair();
-    const vaultPolicy = this.resolveVaultPolicyPda(params.vaultPolicyOverride);
-    const proposedRecipient = toPublicKey(
-      params.proposedRecipient,
-      "proposedRecipient",
-    );
-
-    const amount = parsePositiveAmount(params.amount);
-    if (
-      typeof params.reason !== "string" ||
-      params.reason.trim().length === 0
-    ) {
-      throw new ZnrValidationError(
-        "INVALID_REASON",
-        "reason must not be empty or whitespace-only.",
+    return this.runWithRpcSignal(params.signal, async () => {
+      const agentSigner = this.requireAgentKeypair();
+      const vaultPolicy = this.resolveVaultPolicyPda(
+        params.vaultPolicyOverride,
       );
-    }
-    assertUtf8ByteLength(
-      params.reason,
-      1,
-      MAX_REASON_BYTES,
-      "reason",
-      "REASON_TOO_LONG",
-    );
+      const proposedRecipient = toPublicKey(
+        params.proposedRecipient,
+        "proposedRecipient",
+      );
+      const vaultAuthority = this.deriveAuthorityForPolicy(vaultPolicy);
 
-    const normalizedRawHash =
-      typeof params.invoiceHash === "string"
-        ? params.invoiceHash.trim()
-        : params.invoiceHash;
-    const hasExplicitHash =
-      normalizedRawHash !== undefined &&
-      (typeof normalizedRawHash !== "string" || normalizedRawHash.length > 0);
-
-    const boundedFallbackUri = params.resourceUri
-      ? boundResourceUri(params.resourceUri, MAX_URI_BYTES)
-      : "quarantine";
-    const invoiceHashBytes = hasExplicitHash
-      ? normalizeInvoiceHash32(normalizedRawHash)
-      : normalizeInvoiceHash32(
-          `${boundedFallbackUri}|${amount.toString()}|${proposedRecipient.toBase58()}|${params.reason}`,
+      if (proposedRecipient.equals(PublicKey.default)) {
+        throw new ZnrValidationError(
+          "INVALID_PUBKEY",
+          "proposedRecipient must not be the default system address (11111111111111111111111111111111).",
         );
-    const invoiceHashHex = invoiceHashToHex(invoiceHashBytes);
-
-    if (params.requestId !== undefined) {
-      const explicitId = parseU64(params.requestId, "requestId");
-      const quarantinePda = deriveQuarantinePda(
-        vaultPolicy,
-        explicitId,
-        this.programId,
-      ).address;
-      try {
-        const { signature } = await this.adapter.createQuarantineRequest({
-          agentSigner,
-          vaultPolicy,
-          proposedRecipient,
-          quarantineRequest: quarantinePda,
-          requestId: explicitId,
-          amount,
-          invoiceHashBytes,
-          reason: params.reason,
-        });
-        return {
-          signature,
-          quarantinePda: quarantinePda.toBase58(),
-          vaultPolicy: vaultPolicy.toBase58(),
-          requestId: explicitId.toString(),
-          proposedRecipient: proposedRecipient.toBase58(),
-          amount: amount.toString(),
-          invoiceHash: invoiceHashHex,
-          reason: params.reason,
-          tokensMoved: "0",
-        };
-      } catch (err: unknown) {
-        throw parseSolanaError(err, undefined, this.rpcUrl);
       }
-    }
+      if (
+        proposedRecipient.equals(vaultPolicy) ||
+        proposedRecipient.equals(vaultAuthority)
+      ) {
+        throw new ZnrValidationError(
+          "INVALID_PUBKEY",
+          "proposedRecipient cannot be vaultPolicy or vaultAuthority.",
+        );
+      }
 
-    let lastErr: unknown;
-    for (let attempt = 0; attempt < MAX_QUARANTINE_ID_RETRIES; attempt++) {
-      const policy = await this.adapter.fetchVaultPolicy(vaultPolicy);
-      const candidateId = policy.quarantineCount + 1n;
-      const quarantinePda = deriveQuarantinePda(
-        vaultPolicy,
-        candidateId,
-        this.programId,
-      ).address;
+      const amount = parsePositiveAmount(params.amount);
+      if (
+        typeof params.reason !== "string" ||
+        params.reason.trim().length === 0
+      ) {
+        throw new ZnrValidationError(
+          "INVALID_REASON",
+          "reason must not be empty or whitespace-only.",
+        );
+      }
+      assertUtf8ByteLength(
+        params.reason,
+        1,
+        MAX_REASON_BYTES,
+        "reason",
+        "REASON_TOO_LONG",
+      );
 
-      const pdaOccupied = await this.adapter.accountExists(quarantinePda);
-      if (pdaOccupied) {
-        const latestPolicy = await this.adapter.fetchVaultPolicy(vaultPolicy);
-        if (latestPolicy.quarantineCount > policy.quarantineCount) {
-          continue;
+      const normalizedRawHash =
+        typeof params.invoiceHash === "string"
+          ? params.invoiceHash.trim()
+          : params.invoiceHash;
+      const hasExplicitHash =
+        normalizedRawHash !== undefined &&
+        (typeof normalizedRawHash !== "string" || normalizedRawHash.length > 0);
+
+      const boundedFallbackUri = params.resourceUri
+        ? boundResourceUri(params.resourceUri, MAX_URI_BYTES)
+        : "quarantine";
+      const invoiceHashBytes = hasExplicitHash
+        ? normalizeInvoiceHash32(normalizedRawHash)
+        : normalizeInvoiceHash32(
+            `${boundedFallbackUri}|${amount.toString()}|${proposedRecipient.toBase58()}|${params.reason}`,
+          );
+      const invoiceHashHex = invoiceHashToHex(invoiceHashBytes);
+
+      if (params.requestId !== undefined) {
+        const explicitId = parseU64(params.requestId, "requestId");
+        const quarantinePda = deriveQuarantinePda(
+          vaultPolicy,
+          explicitId,
+          this.programId,
+        ).address;
+        try {
+          const { signature } = await this.adapter.createQuarantineRequest({
+            agentSigner,
+            vaultPolicy,
+            proposedRecipient,
+            quarantineRequest: quarantinePda,
+            requestId: explicitId,
+            amount,
+            invoiceHashBytes,
+            reason: params.reason,
+          });
+          return {
+            signature,
+            quarantinePda: quarantinePda.toBase58(),
+            vaultPolicy: vaultPolicy.toBase58(),
+            requestId: explicitId.toString(),
+            proposedRecipient: proposedRecipient.toBase58(),
+            amount: amount.toString(),
+            invoiceHash: invoiceHashHex,
+            reason: params.reason,
+            tokensMoved: "0",
+          };
+        } catch (err: unknown) {
+          throw parseSolanaError(err, undefined, this.rpcUrl);
         }
-        throw new ZnrOnChainError({
-          errorCode: "AccountAlreadyInUse",
-          message: `QuarantineRequest PDA ${quarantinePda.toBase58()} for request_id ${candidateId.toString()} is already in use while vault quarantine_count is ${policy.quarantineCount.toString()}.`,
-        });
       }
 
-      try {
-        const { signature } = await this.adapter.createQuarantineRequest({
-          agentSigner,
+      let lastErr: unknown;
+      for (let attempt = 0; attempt < MAX_QUARANTINE_ID_RETRIES; attempt++) {
+        const policy = await this.adapter.fetchVaultPolicy(vaultPolicy);
+        const candidateId = policy.quarantineCount + 1n;
+        const quarantinePda = deriveQuarantinePda(
           vaultPolicy,
-          proposedRecipient,
-          quarantineRequest: quarantinePda,
-          requestId: candidateId,
-          amount,
-          invoiceHashBytes,
-          reason: params.reason,
-        });
+          candidateId,
+          this.programId,
+        ).address;
 
-        return {
-          signature,
-          quarantinePda: quarantinePda.toBase58(),
-          vaultPolicy: vaultPolicy.toBase58(),
-          requestId: candidateId.toString(),
-          proposedRecipient: proposedRecipient.toBase58(),
-          amount: amount.toString(),
-          invoiceHash: invoiceHashHex,
-          reason: params.reason,
-          tokensMoved: "0",
-        };
-      } catch (err: unknown) {
-        const parsed = parseSolanaError(err, undefined, this.rpcUrl);
-        lastErr = parsed;
-        if (
-          parsed.errorCode === "InvalidQuarantineRequestId" ||
-          parsed.errorCode === "AccountAlreadyInUse"
-        ) {
+        const pdaOccupied = await this.adapter.accountExists(quarantinePda);
+        if (pdaOccupied) {
           const latestPolicy = await this.adapter.fetchVaultPolicy(vaultPolicy);
           if (latestPolicy.quarantineCount > policy.quarantineCount) {
+            lastErr = new ZnrOnChainError({
+              errorCode: "AccountAlreadyInUse",
+              message: `QuarantineRequest PDA ${quarantinePda.toBase58()} for request_id ${candidateId.toString()} was concurrently occupied while quarantine_count advanced to ${latestPolicy.quarantineCount.toString()}.`,
+            });
             continue;
           }
+          throw new ZnrOnChainError({
+            errorCode: "AccountAlreadyInUse",
+            message: `QuarantineRequest PDA ${quarantinePda.toBase58()} for request_id ${candidateId.toString()} is already in use while vault quarantine_count is ${policy.quarantineCount.toString()}.`,
+          });
         }
-        throw parsed;
-      }
-    }
 
-    throw parseSolanaError(lastErr, undefined, this.rpcUrl);
+        try {
+          const { signature } = await this.adapter.createQuarantineRequest({
+            agentSigner,
+            vaultPolicy,
+            proposedRecipient,
+            quarantineRequest: quarantinePda,
+            requestId: candidateId,
+            amount,
+            invoiceHashBytes,
+            reason: params.reason,
+          });
+
+          return {
+            signature,
+            quarantinePda: quarantinePda.toBase58(),
+            vaultPolicy: vaultPolicy.toBase58(),
+            requestId: candidateId.toString(),
+            proposedRecipient: proposedRecipient.toBase58(),
+            amount: amount.toString(),
+            invoiceHash: invoiceHashHex,
+            reason: params.reason,
+            tokensMoved: "0",
+          };
+        } catch (err: unknown) {
+          const parsed = parseSolanaError(err, undefined, this.rpcUrl);
+          lastErr = parsed;
+          if (
+            parsed.errorCode === "InvalidQuarantineRequestId" ||
+            parsed.errorCode === "AccountAlreadyInUse"
+          ) {
+            const latestPolicy =
+              await this.adapter.fetchVaultPolicy(vaultPolicy);
+            if (latestPolicy.quarantineCount > policy.quarantineCount) {
+              continue;
+            }
+          }
+          throw parsed;
+        }
+      }
+
+      if (lastErr === undefined) {
+        throw new ZnrOnChainError({
+          errorCode: "AccountAlreadyInUse",
+          message: `Failed to allocate QuarantineRequest PDA after ${MAX_QUARANTINE_ID_RETRIES} concurrent attempts.`,
+        });
+      }
+      throw parseSolanaError(lastErr, undefined, this.rpcUrl);
+    });
   }
 
   async close(): Promise<void> {

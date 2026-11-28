@@ -1,5 +1,6 @@
 "use client";
 
+import { type ConnectionConfig } from "@solana/web3.js";
 import { PhantomWalletAdapter } from "@solana/wallet-adapter-phantom";
 import {
   ConnectionProvider,
@@ -8,6 +9,7 @@ import {
 import { SolflareWalletAdapter } from "@solana/wallet-adapter-solflare";
 import { type ReactNode, useMemo } from "react";
 import { PUBLIC_APP_CONFIG } from "@/config/env";
+import { createRateLimitedRpcFetch } from "@/lib/rpc-resilience";
 
 interface SolanaWalletProviderProps {
   readonly children: ReactNode;
@@ -18,11 +20,19 @@ export function SolanaWalletProvider({ children }: SolanaWalletProviderProps) {
     () => [new PhantomWalletAdapter(), new SolflareWalletAdapter()],
     [],
   );
+  const connectionConfig = useMemo<ConnectionConfig>(
+    () => ({
+      commitment: "confirmed",
+      fetch: createRateLimitedRpcFetch({ proxyPath: "/api/solana-rpc" }),
+      disableRetryOnRateLimit: true,
+    }),
+    [],
+  );
 
   return (
     <ConnectionProvider
       endpoint={PUBLIC_APP_CONFIG.solanaRpcUrl}
-      config={{ commitment: "confirmed" }}
+      config={connectionConfig}
     >
       <WalletProvider wallets={wallets} autoConnect>
         {children}

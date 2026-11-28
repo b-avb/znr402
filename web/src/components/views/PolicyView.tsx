@@ -19,7 +19,9 @@ export function PolicyView() {
   const p = m.policy;
   const {
     connected,
+    address,
     canSignAnchorTransactions,
+    vaultPreview,
     vaultNameError,
     openConnectModal,
   } = useOwnerWallet();
@@ -96,6 +98,11 @@ export function PolicyView() {
         allowlistText,
       },
       locale,
+      {
+        ownerAddress: address,
+        vaultPolicyAddress: vaultPreview?.vaultPolicy ?? null,
+        vaultAuthorityAddress: vaultPreview?.vaultAuthority ?? null,
+      },
     );
 
     if (!parsed.ok) {

@@ -17,6 +17,7 @@ import {
   pubkeyStringSchema,
   sanitizeServerErrorMessage,
 } from "@/lib/server/http";
+import { clearSolanaRpcReadCache } from "@/lib/server/solana-rpc-proxy";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -166,6 +167,9 @@ export async function POST(request: Request) {
         owner: ownerPk,
         agent: agentPk,
       });
+      if (outcome.signature) {
+        clearSolanaRpcReadCache();
+      }
       return NextResponse.json({
         ok: true,
         mode: "bootstrap-sol",
@@ -182,6 +186,7 @@ export async function POST(request: Request) {
       vaultName: parsed.data.vaultName,
       agent: agentPk,
     });
+    clearSolanaRpcReadCache();
 
     return NextResponse.json({
       ok: true,

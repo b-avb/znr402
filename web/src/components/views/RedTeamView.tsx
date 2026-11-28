@@ -1,6 +1,7 @@
 "use client";
 
 import { ArrowUpRight, Mic } from "lucide-react";
+import { useEffect, useRef } from "react";
 import type { WorkspaceSection } from "@/components/layout/AppSidebar";
 import { QuarantineQueueList } from "@/components/redteam/QuarantineQueueList";
 import { RedTeamEvidenceList } from "@/components/redteam/RedTeamEvidenceList";
@@ -33,6 +34,8 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
   } = useOwnerWallet();
 
   const {
+    faucetMeta,
+    faucetMetaLoading,
     sessionAgentAddress,
     vaultLoading,
     isVaultInitialized,
@@ -53,6 +56,7 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
     defenseMode,
     customTargetUrl,
     running,
+    quarantineBusy,
     voiceListening,
     voiceHudOpen,
     voiceHudPhase,
@@ -81,6 +85,15 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
     closeVoiceHud,
     replayVoiceAlert,
   } = useRedTeamArena();
+
+  const parkedOwnerSigRef = useRef<string | null>(null);
+  const prevParkedRef = useRef(parkedTrace);
+  useEffect(() => {
+    if (parkedTrace && parkedTrace !== prevParkedRef.current) {
+      parkedOwnerSigRef.current = lastSignature;
+    }
+    prevParkedRef.current = parkedTrace;
+  }, [parkedTrace, lastSignature]);
 
   const activeSpec = ATTACK_SCENARIOS[scenario];
 
@@ -111,11 +124,17 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
   const isFrozen = Boolean(onChainPolicy?.isFrozen);
   const hasNoFunds =
     isVaultInitialized && (vaultDusdcRaw === null || vaultDusdcRaw <= 0n);
+  const faucetUnavailable = !faucetMetaLoading && !faucetMeta.configured;
   const isAgentMismatch =
     isVaultInitialized &&
     onChainPolicy !== null &&
     sessionAgentAddress.length > 0 &&
     onChainPolicy.agentSigner.toBase58() !== sessionAgentAddress;
+
+  const hasNewerOwnerAction =
+    Boolean(lastSignature) && lastSignature !== parkedOwnerSigRef.current;
+  const activeParkedTrace =
+    parkedTrace && !hasNewerOwnerAction ? parkedTrace : null;
 
   const armedTargetLabel = customTargetUrl.trim() || activeSpec.resourceUri;
   let statusDotClass = "bg-emerald-400";
@@ -129,7 +148,7 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
   } else if (rejectionTrace) {
     statusDotClass = "bg-emerald-400";
     statusText = rt.statusBlocked(rejectionTrace.tokensMoved);
-  } else if (parkedTrace) {
+  } else if (activeParkedTrace) {
     statusDotClass = "bg-amber-400";
     statusText = rt.statusQuarantined;
   }
@@ -189,7 +208,7 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
           variant="primary"
           size="sm"
           loading={actionPending === "faucet"}
-          disabled={actionPending !== null}
+          disabled={actionPending !== null || faucetUnavailable}
           onClick={() => {
             void mintJudgeDusdc();
           }}
@@ -293,14 +312,26 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
         statusMessage={
           voiceStatusBanner
             ? voiceStatusBanner
-            : parkedTrace
-              ? rt.quarantinedBanner(parkedTrace.requestId, parkedTrace.latencyMs)
+            : activeParkedTrace
+              ? rt.quarantinedBanner(
+                  activeParkedTrace.requestId,
+                  activeParkedTrace.latencyMs,
+                )
               : lastSignature
                 ? lastActionLabel
                 : null
         }
-        signature={parkedTrace?.signature ?? lastSignature}
+        signature={activeParkedTrace?.signature ?? lastSignature}
       />
+
+      {hasNoFunds && faucetUnavailable ? (
+        <div
+          role="status"
+          className="mt-3 border-b border-white/[0.06] pb-3 text-[12px] text-zinc-400"
+        >
+          {m.overview.faucetDisabledNotice}
+        </div>
+      ) : null}
 
       <div className="mt-7 grid grid-cols-1 gap-6 border-y border-white/[0.06] py-6 sm:grid-cols-3">
         <div>
@@ -442,7 +473,7 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
       <RedTeamEvidenceList
         scraped={scraped}
         rejectionTrace={rejectionTrace}
-        parkedTrace={parkedTrace}
+        parkedTrace={activeParkedTrace}
         lastVoiceAlert={lastVoiceAlert}
         onReplayVoice={replayVoiceAlert}
       />
@@ -450,7 +481,7 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
       <QuarantineQueueList
         items={quarantineQueue}
         canSignOwner={canSignAnchorTransactions}
-        busy={running || actionPending !== null}
+        busy={running || quarantineBusy || actionPending !== null}
         voiceListening={voiceListening}
         onResolve={(item, approve, freeze) => {
           void handleResolveQuarantine(item, approve, freeze);

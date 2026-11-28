@@ -12,12 +12,20 @@ import {
   useRef,
   useState,
 } from "react";
-import { PUBLIC_APP_CONFIG } from "@/config/env";
+import {
+  DEFAULT_DEMO_MERCHANT_ADDRESS,
+  DEFAULT_DEVNET_DUSDC_MINT,
+  PUBLIC_APP_CONFIG,
+} from "@/config/env";
 import { useOwnerWallet } from "@/hooks/useOwnerWallet";
 import { useI18n } from "@/i18n";
 import { formatBlockchainError } from "@/lib/aegis-errors";
 import { getOrCreateAgentSessionKeypair } from "@/lib/browser-signers";
 import { formatTokenUnits } from "@/lib/format";
+import {
+  runWithRpcCacheBypass,
+  sleepWithAbort,
+} from "@/lib/rpc-resilience";
 import {
   type DecodedVaultPolicy,
   buildCloseQuarantineInstruction,
@@ -32,6 +40,7 @@ import {
 } from "@/lib/vault-codec";
 import {
   type FaucetMetadata,
+  type VaultOnChainSnapshot,
   fetchFaucetMetadata,
   fetchVaultOnChainSnapshot,
   requestBootstrapSol,
@@ -44,6 +53,8 @@ export { formatBlockchainError, type FaucetMetadata };
 
 export const DEFAULT_MAX_PER_TX_RAW = 5_000_000n; // 5.00 dUSDC
 export const DEFAULT_DAILY_CAP_RAW = 25_000_000n; // 25.00 dUSDC
+const FAUCET_MINT_EXPECTED_RAW = 100_000_000n;
+const POST_MINT_RETRY_DELAYS_MS: readonly number[] = [250, 500, 800];
 
 export type VaultActionKind =
   | "initialize"
@@ -88,7 +99,9 @@ export interface VaultControlContextValue {
   readonly lastActionLabel: string | null;
   readonly clearActionFeedback: () => void;
   readonly syncSessionAgentAddress?: (nextPubkeyBase58: string) => void;
-  readonly refreshVaultState: () => Promise<void>;
+  readonly refreshVaultState: (options?: {
+    readonly bypassCache?: boolean;
+  }) => Promise<VaultOnChainSnapshot | null>;
   readonly initializeVault: (override?: Partial<PolicyDraftInput>) => Promise<void>;
   readonly mintJudgeDusdc: () => Promise<void>;
   readonly setVaultFreeze: (nextFrozen: boolean) => Promise<string | null>;
@@ -122,9 +135,9 @@ export function VaultControlProvider({
   const [sessionAgentAddress, setSessionAgentAddress] = useState<string>("");
   const [faucetMeta, setFaucetMeta] = useState<FaucetMetadata>({
     configured: false,
-    dusdcMint: null,
+    dusdcMint: DEFAULT_DEVNET_DUSDC_MINT,
     decimals: 6,
-    defaultMerchant: null,
+    defaultMerchant: DEFAULT_DEMO_MERCHANT_ADDRESS,
   });
   const [faucetMetaLoading, setFaucetMetaLoading] = useState<boolean>(true);
 
@@ -134,7 +147,6 @@ export function VaultControlProvider({
   );
   const [vaultDusdcRaw, setVaultDusdcRaw] = useState<bigint | null>(null);
   const [ownerDusdcRaw, setOwnerDusdcRaw] = useState<bigint | null>(null);
-  const [reloadNonce, setReloadNonce] = useState<number>(0);
 
   const [actionPending, setActionPending] = useState<VaultActionKind | null>(
     null,
@@ -189,7 +201,7 @@ export function VaultControlProvider({
 
     let cancelled = false;
     let unsubscribe: (() => void) | null = null;
-    const ownerReloadKey = `${ownerPublicKey.toBase58()}:${reloadNonce}`;
+    const ownerReloadKey = ownerPublicKey.toBase58();
     const shouldLoadImmediately =
       prevOwnerReloadKeyRef.current !== ownerReloadKey;
     prevOwnerReloadKeyRef.current = ownerReloadKey;
@@ -261,37 +273,50 @@ export function VaultControlProvider({
     vaultPreview,
     connection,
     faucetMeta.dusdcMint,
-    reloadNonce,
   ]);
 
-  const refreshVaultState = useCallback(async () => {
-    setReloadNonce((prev) => prev + 1);
-    const snapshotTask =
-      connected && ownerPublicKey && vaultPreview
-        ? fetchVaultOnChainSnapshot({
-            connection,
-            ownerPublicKey,
-            vaultPreview,
-            fallbackMint: faucetMeta.dusdcMint,
-          })
-            .then((snapshot) => {
-              setOnChainPolicy(snapshot.onChainPolicy);
-              setVaultDusdcRaw(snapshot.vaultDusdcRaw);
-              setOwnerDusdcRaw(snapshot.ownerDusdcRaw);
-            })
-            .catch(() => {
-              // Keep existing state if transient refresh fails.
-            })
-        : Promise.resolve();
-    await Promise.all([refreshSolBalance(), snapshotTask]);
-  }, [
-    connected,
-    ownerPublicKey,
-    vaultPreview,
-    connection,
-    faucetMeta.dusdcMint,
-    refreshSolBalance,
-  ]);
+  const refreshVaultState = useCallback(
+    async (options?: {
+      readonly bypassCache?: boolean;
+    }): Promise<VaultOnChainSnapshot | null> => {
+      const execute = async (): Promise<VaultOnChainSnapshot | null> => {
+        let latestSnapshot: VaultOnChainSnapshot | null = null;
+        const snapshotTask =
+          connected && ownerPublicKey && vaultPreview
+            ? fetchVaultOnChainSnapshot({
+                connection,
+                ownerPublicKey,
+                vaultPreview,
+                fallbackMint: faucetMeta.dusdcMint,
+              })
+                .then((snapshot) => {
+                  latestSnapshot = snapshot;
+                  setOnChainPolicy(snapshot.onChainPolicy);
+                  setVaultDusdcRaw(snapshot.vaultDusdcRaw);
+                  setOwnerDusdcRaw(snapshot.ownerDusdcRaw);
+                })
+                .catch(() => {
+                  // Keep existing state if transient refresh fails.
+                })
+            : Promise.resolve();
+        await Promise.allSettled([refreshSolBalance(), snapshotTask]);
+        return latestSnapshot;
+      };
+
+      if (options?.bypassCache) {
+        return runWithRpcCacheBypass(execute);
+      }
+      return execute();
+    },
+    [
+      connected,
+      ownerPublicKey,
+      vaultPreview,
+      connection,
+      faucetMeta.dusdcMint,
+      refreshSolBalance,
+    ],
+  );
 
   const clearActionFeedback = useCallback(() => {
     setActionError(null);
@@ -337,7 +362,7 @@ export function VaultControlProvider({
         });
         setLastSignature(sig);
         setLastActionLabel(label);
-        await refreshVaultState();
+        await refreshVaultState({ bypassCache: true });
         return sig;
       } catch (err: unknown) {
         setActionError(formatBlockchainError(err, locale));
@@ -419,6 +444,7 @@ export function VaultControlProvider({
     actionLockRef.current = true;
     setActionPending("faucet");
     setActionError(null);
+    const previousDusdcRaw = vaultDusdcRaw;
     try {
       const sig = await requestMintJudgeDusdc({
         ownerAddress: ownerPublicKey.toBase58(),
@@ -427,7 +453,23 @@ export function VaultControlProvider({
       });
       setLastSignature(sig);
       setLastActionLabel(va.minted100Dusdc);
-      await refreshVaultState();
+
+      const mintedRaw = FAUCET_MINT_EXPECTED_RAW;
+      const firstSnap = await refreshVaultState({ bypassCache: true });
+      let observedDusdcRaw = firstSnap?.vaultDusdcRaw ?? null;
+      if (
+        mintedRaw > 0n &&
+        (observedDusdcRaw ?? 0n) <= (previousDusdcRaw ?? 0n)
+      ) {
+        for (const delayMs of POST_MINT_RETRY_DELAYS_MS) {
+          await sleepWithAbort(delayMs);
+          const retrySnap = await refreshVaultState({ bypassCache: true });
+          observedDusdcRaw = retrySnap?.vaultDusdcRaw ?? observedDusdcRaw;
+          if ((observedDusdcRaw ?? 0n) > (previousDusdcRaw ?? 0n)) {
+            break;
+          }
+        }
+      }
     } catch (err: unknown) {
       setActionError(formatBlockchainError(err, locale));
     } finally {
@@ -437,6 +479,7 @@ export function VaultControlProvider({
   }, [
     ownerPublicKey,
     vaultPreview,
+    vaultDusdcRaw,
     sessionAgentAddress,
     refreshVaultState,
     va,
@@ -673,6 +716,10 @@ export function VaultControlProvider({
       {children}
     </VaultControlContext.Provider>
   );
+}
+
+export function useOptionalVaultControl(): VaultControlContextValue | null {
+  return useContext(VaultControlContext);
 }
 
 export function useVaultControl(): VaultControlContextValue {

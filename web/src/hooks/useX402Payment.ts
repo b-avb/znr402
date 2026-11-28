@@ -86,7 +86,7 @@ export function useX402Payment(): UseX402PaymentResult {
       });
       setTrace(result);
       setPhase("settled");
-      await refreshVaultState();
+      await refreshVaultState({ bypassCache: true });
     } catch (err: unknown) {
       setPaymentError(formatBlockchainError(err, locale));
       setPhase("error");

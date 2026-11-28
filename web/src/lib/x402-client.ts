@@ -1,4 +1,4 @@
-import type { X402PaymentProof } from "@znr402/mcp/types";
+import { MAX_URI_BYTES, type X402PaymentProof } from "@znr402/mcp/types";
 import {
   type Connection,
   type Keypair,
@@ -6,11 +6,16 @@ import {
   Transaction,
 } from "@solana/web3.js";
 import { PUBLIC_APP_CONFIG } from "@/config/env";
-import { formatTokenUnits } from "@/lib/format";
+import { formatTokenUnits, truncateUtf8Bytes } from "@/lib/format";
+import {
+  confirmTransactionSafely,
+  parseRetryAfterMs,
+  sleepWithAbort,
+} from "@/lib/rpc-resilience";
 import {
   type DecodedVaultPolicy,
-  WHITELIST_ENTRY_SPACE,
   buildExecuteX402PaymentInstruction,
+  decodeWhitelistEntryAccount,
   deriveAssociatedTokenAddress,
   deriveReceiptPdaBrowser,
   deriveWhitelistEntryPdaBrowser,
@@ -22,7 +27,10 @@ import {
 } from "@/lib/x402-browser";
 import type { VaultPreviewAddresses } from "@/types/wallet";
 
-const AGENT_SOL_MIN_LAMPORTS = 5_000_000; // 0.005 SOL
+const AGENT_SOL_MIN_LAMPORTS = 10_000_000; // 0.010 SOL
+const CHALLENGE_RETRY_BACKOFF_MS: readonly number[] = [400, 800];
+const VERIFY_RETRY_BACKOFF_MS: readonly number[] = [400, 800, 1500];
+const TRANSIENT_VERIFY_STATUSES = new Set([429, 502, 503, 504]);
 
 export type X402PaymentPhase =
   | "idle"
@@ -58,6 +66,18 @@ interface RawChallengeResponse {
   error?: string;
 }
 
+function resolveHttpRetryDelayMs(
+  baseMs: number,
+  response: Response | null,
+): number {
+  const retryAfterMs = parseRetryAfterMs(
+    response?.headers?.get?.("retry-after") ?? null,
+    200,
+    3000,
+  );
+  return retryAfterMs !== null ? Math.max(baseMs, retryAfterMs) : baseMs;
+}
+
 export async function executeAutonomousAlphaFeedSettlement(params: {
   connection: Connection;
   ownerPublicKey: PublicKey;
@@ -65,6 +85,10 @@ export async function executeAutonomousAlphaFeedSettlement(params: {
   onChainPolicy: DecodedVaultPolicy;
   agentKeypair: Keypair;
   onPhaseChange: (phase: X402PaymentPhase) => void;
+  retryBackoffMs?: {
+    readonly challenge?: readonly number[];
+    readonly verify?: readonly number[];
+  };
 }): Promise<X402SettlementTrace> {
   const {
     connection,
@@ -73,19 +97,55 @@ export async function executeAutonomousAlphaFeedSettlement(params: {
     onChainPolicy,
     agentKeypair,
     onPhaseChange,
+    retryBackoffMs,
   } = params;
+
+  const challengeBackoff = retryBackoffMs?.challenge ?? CHALLENGE_RETRY_BACKOFF_MS;
+  const verifyBackoff = retryBackoffMs?.verify ?? VERIFY_RETRY_BACKOFF_MS;
 
   const startedAt =
     typeof performance !== "undefined" ? performance.now() : Date.now();
 
   onPhaseChange("challenging");
-  const challengeRes = await fetch("/api/x402/alpha-feed", {
-    method: "GET",
-    cache: "no-store",
-  });
-  const challengeJson = (await challengeRes
-    .json()
-    .catch(() => ({}))) as RawChallengeResponse;
+  let challengeRes: Response | null = null;
+  let challengeJson: RawChallengeResponse = {};
+  let challengeLastErr: unknown = null;
+
+  for (let attempt = 0; attempt <= challengeBackoff.length; attempt++) {
+    try {
+      challengeRes = await fetch("/api/x402/alpha-feed", {
+        method: "GET",
+        cache: "no-store",
+      });
+      challengeJson = (await challengeRes
+        .json()
+        .catch(() => ({}))) as RawChallengeResponse;
+      if (
+        (challengeRes.status === 503 || challengeRes.status === 429) &&
+        attempt < challengeBackoff.length
+      ) {
+        const waitMs = resolveHttpRetryDelayMs(
+          challengeBackoff[attempt]!,
+          challengeRes,
+        );
+        await sleepWithAbort(waitMs);
+        continue;
+      }
+      break;
+    } catch (err) {
+      challengeLastErr = err;
+      if (attempt >= challengeBackoff.length) {
+        throw err;
+      }
+      await sleepWithAbort(challengeBackoff[attempt]!);
+    }
+  }
+
+  if (!challengeRes) {
+    throw challengeLastErr instanceof Error
+      ? challengeLastErr
+      : new Error("Failed to fetch x402 payment challenge.");
+  }
 
   if (challengeRes.status !== 402) {
     throw new Error(
@@ -108,7 +168,10 @@ export async function executeAutonomousAlphaFeedSettlement(params: {
   const recipientPk = new PublicKey(challengeJson.recipient);
   const mintPk = new PublicKey(challengeJson.mint);
   const invoiceHashBytes = hexToBytes32(challengeJson.invoiceHash);
-  const resourceUri = challengeJson.resourceUri;
+  const resourceUri = truncateUtf8Bytes(
+    challengeJson.resourceUri,
+    MAX_URI_BYTES,
+  );
   const destinationAtaPk = challengeJson.destinationTokenAccount
     ? new PublicKey(challengeJson.destinationTokenAccount)
     : deriveAssociatedTokenAddress(recipientPk, mintPk);
@@ -145,10 +208,19 @@ export async function executeAutonomousAlphaFeedSettlement(params: {
     );
     if (
       wlAccountInfo &&
-      wlAccountInfo.owner.equals(PUBLIC_APP_CONFIG.aegisProgramId) &&
-      wlAccountInfo.data.byteLength >= WHITELIST_ENTRY_SPACE
+      wlAccountInfo.owner.equals(PUBLIC_APP_CONFIG.aegisProgramId)
     ) {
-      whitelistEntryPk = candidatePda;
+      try {
+        const decodedWl = decodeWhitelistEntryAccount(wlAccountInfo.data);
+        if (
+          decodedWl.vaultPolicy.equals(vaultPolicyPk) &&
+          decodedWl.recipient.equals(recipientPk)
+        ) {
+          whitelistEntryPk = candidatePda;
+        }
+      } catch {
+        // Ignore malformed or wrong-discriminator account
+      }
     }
   }
 
@@ -184,7 +256,8 @@ export async function executeAutonomousAlphaFeedSettlement(params: {
   const signature = await connection.sendRawTransaction(tx.serialize(), {
     preflightCommitment: "confirmed",
   });
-  const confirmation = await connection.confirmTransaction(
+  const confirmation = await confirmTransactionSafely(
+    connection,
     {
       signature,
       blockhash: latestBlockhash.blockhash,
@@ -209,16 +282,61 @@ export async function executeAutonomousAlphaFeedSettlement(params: {
     mint: mintPk.toBase58(),
   };
 
-  const unlockedRes = await fetch("/api/x402/alpha-feed", {
-    method: "GET",
-    cache: "no-store",
-    headers: {
-      "X-PAYMENT": encodeXPaymentHeaderBrowser(proof),
-    },
-  });
-  const unlockedJson = (await unlockedRes
-    .json()
-    .catch(() => ({}))) as Record<string, unknown>;
+  const xPaymentHeader = encodeXPaymentHeaderBrowser(proof);
+  let unlockedRes: Response | null = null;
+  let unlockedJson: Record<string, unknown> = {};
+  let verifyLastErr: unknown = null;
+
+  for (let attempt = 0; attempt <= verifyBackoff.length; attempt++) {
+    try {
+      unlockedRes = await fetch("/api/x402/alpha-feed", {
+        method: "GET",
+        cache: "no-store",
+        headers: {
+          "X-PAYMENT": xPaymentHeader,
+        },
+      });
+      unlockedJson = (await unlockedRes
+        .json()
+        .catch(() => ({}))) as Record<string, unknown>;
+
+      if (unlockedRes.ok) {
+        break;
+      }
+
+      const isTransientStatus = TRANSIENT_VERIFY_STATUSES.has(
+        unlockedRes.status,
+      );
+      const isReceiptLag =
+        unlockedRes.status === 402 &&
+        unlockedJson.code === "PAYMENT_RECEIPT_NOT_FOUND";
+
+      if (
+        (isTransientStatus || isReceiptLag) &&
+        attempt < verifyBackoff.length
+      ) {
+        const waitMs = resolveHttpRetryDelayMs(
+          verifyBackoff[attempt]!,
+          unlockedRes,
+        );
+        await sleepWithAbort(waitMs);
+        continue;
+      }
+      break;
+    } catch (err) {
+      verifyLastErr = err;
+      if (attempt >= verifyBackoff.length) {
+        throw err;
+      }
+      await sleepWithAbort(verifyBackoff[attempt]!);
+    }
+  }
+
+  if (!unlockedRes) {
+    throw verifyLastErr instanceof Error
+      ? verifyLastErr
+      : new Error("Merchant X-PAYMENT verification request failed.");
+  }
 
   if (!unlockedRes.ok) {
     throw new Error(

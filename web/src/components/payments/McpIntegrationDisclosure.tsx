@@ -13,35 +13,26 @@ import {
 export interface McpIntegrationDisclosureProps {
   readonly activeVaultPolicy: string;
   readonly onSessionKeyRotated?: (newPubkeyBase58: string) => void;
+  readonly onNavigatePolicy?: () => void;
 }
 
-const SESSION_LABELS = {
-  en: {
-    includeKey: "Include live session key",
-    redactKey: "Hide session key",
-    rotateKey: "Rotate Session Key",
-    rotatedNote: (shortPk: string) =>
-      `Rotated session key (${shortPk}) · Sync in Policy to authorize`,
-  },
-  es: {
-    includeKey: "Incluir clave de sesión viva",
-    redactKey: "Ocultar clave de sesión",
-    rotateKey: "Rotar Clave de Sesión",
-    rotatedNote: (shortPk: string) =>
-      `Clave rotada (${shortPk}) · Sincronízala en Políticas`,
-  },
-  pt: {
-    includeKey: "Incluir chave de sessão ativa",
-    redactKey: "Ocultar chave de sessão",
-    rotateKey: "Rotacionar Chave de Sessão",
-    rotatedNote: (shortPk: string) =>
-      `Chave rotacionada (${shortPk}) · Sincronize em Política`,
-  },
-} as const;
+function isLocalhostOrigin(rawOrigin: string): boolean {
+  try {
+    const hostname = new URL(rawOrigin).hostname.toLowerCase();
+    return (
+      hostname === "localhost" ||
+      hostname === "127.0.0.1" ||
+      hostname === "[::1]"
+    );
+  } catch {
+    return false;
+  }
+}
 
 export function McpIntegrationDisclosure({
   activeVaultPolicy,
   onSessionKeyRotated,
+  onNavigatePolicy,
 }: McpIntegrationDisclosureProps) {
   const [open, setOpen] = useState(false);
   const [origin, setOrigin] = useState("http://127.0.0.1:3402");
@@ -50,9 +41,8 @@ export function McpIntegrationDisclosure({
     null,
   );
   const [rotatedBanner, setRotatedBanner] = useState<string | null>(null);
-  const { locale, m } = useI18n();
+  const { m } = useI18n();
   const mcp = m.payments.mcp;
-  const sl = SESSION_LABELS[locale];
 
   useEffect(() => {
     if (typeof window !== "undefined" && window.location.origin) {
@@ -75,12 +65,21 @@ export function McpIntegrationDisclosure({
       setSessionSecretJson(JSON.stringify(Array.from(next.secretKey)));
     }
     const b58 = next.publicKey.toBase58();
-    setRotatedBanner(sl.rotatedNote(`${b58.slice(0, 4)}…${b58.slice(-4)}`));
+    setRotatedBanner(mcp.rotatedNote(`${b58.slice(0, 4)}…${b58.slice(-4)}`));
     onSessionKeyRotated?.(b58);
   };
 
   const endpointUrl = `${origin}/api/x402/alpha-feed`;
   const keypairValue = sessionSecretJson ?? "<YOUR_AGENT_KEYPAIR_JSON>";
+  const allowPrivateHosts = isLocalhostOrigin(origin);
+
+  const mcpEnv: Record<string, string> = {
+    SOLANA_RPC_URL: PUBLIC_APP_CONFIG.solanaRpcUrl,
+    ZNR402_PROGRAM_ID: PUBLIC_APP_CONFIG.aegisProgramIdBase58,
+    ZNR402_VAULT_POLICY: activeVaultPolicy,
+    ZNR402_AGENT_KEYPAIR: keypairValue,
+    ...(allowPrivateHosts ? { ZNR402_ALLOW_PRIVATE_HOSTS: "true" } : {}),
+  };
 
   const mcpConfigJson = JSON.stringify(
     {
@@ -88,12 +87,7 @@ export function McpIntegrationDisclosure({
         znr402: {
           command: "npx",
           args: ["-y", "@znr402/mcp"],
-          env: {
-            SOLANA_RPC_URL: PUBLIC_APP_CONFIG.solanaRpcUrl,
-            ZNR402_PROGRAM_ID: PUBLIC_APP_CONFIG.aegisProgramIdBase58,
-            ZNR402_VAULT_POLICY: activeVaultPolicy,
-            ZNR402_AGENT_KEYPAIR: keypairValue,
-          },
+          env: mcpEnv,
         },
       },
     },
@@ -101,7 +95,7 @@ export function McpIntegrationDisclosure({
     2,
   );
 
-  const sdkSnippet = [
+  const sdkSnippetLines = [
     `import { Znr402Client } from "@znr402/mcp";`,
     `import { Keypair } from "@solana/web3.js";`,
     ``,
@@ -114,10 +108,12 @@ export function McpIntegrationDisclosure({
     `  programId: "${PUBLIC_APP_CONFIG.aegisProgramIdBase58}",`,
     `  vaultPolicy: "${activeVaultPolicy}",`,
     `  agentKeypair,`,
+    ...(allowPrivateHosts ? [`  allowPrivateHosts: true,`] : []),
     `});`,
     ``,
     `const result = await client.fetchWithZnr402("${endpointUrl}");`,
-  ].join("\n");
+  ];
+  const sdkSnippet = sdkSnippetLines.join("\n");
 
   return (
     <div className="mt-8 border-y border-white/[0.06]">
@@ -160,7 +156,7 @@ export function McpIntegrationDisclosure({
                   onClick={() => setIncludeLiveKey((v) => !v)}
                   className="font-mono text-[11px] text-zinc-400 underline hover:text-zinc-100"
                 >
-                  {includeLiveKey ? sl.redactKey : sl.includeKey}
+                  {includeLiveKey ? mcp.redactKey : mcp.includeKey}
                 </button>
 
                 <button
@@ -169,7 +165,7 @@ export function McpIntegrationDisclosure({
                   className="inline-flex items-center gap-1 font-mono text-[11px] text-zinc-400 hover:text-zinc-100"
                 >
                   <RefreshCw className="h-3 w-3" aria-hidden="true" />
-                  <span>{sl.rotateKey}</span>
+                  <span>{mcp.rotateKey}</span>
                 </button>
 
                 <CopyButton
@@ -181,9 +177,18 @@ export function McpIntegrationDisclosure({
             </div>
 
             {rotatedBanner ? (
-              <p className="mt-1.5 font-mono text-[11px] text-emerald-400">
-                {rotatedBanner}
-              </p>
+              <div className="mt-1.5 flex flex-wrap items-center gap-2 font-mono text-[11px] text-emerald-400">
+                <span>{rotatedBanner}</span>
+                {onNavigatePolicy ? (
+                  <button
+                    type="button"
+                    onClick={onNavigatePolicy}
+                    className="text-zinc-200 underline hover:text-white"
+                  >
+                    {mcp.syncInPolicy}
+                  </button>
+                ) : null}
+              </div>
             ) : null}
 
             <pre className="mt-2 whitespace-pre-wrap break-words bg-[#08080A] px-3.5 py-3 font-mono text-[12px] leading-relaxed text-zinc-300">

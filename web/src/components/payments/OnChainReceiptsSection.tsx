@@ -1,9 +1,9 @@
 "use client";
 
-import { Connection } from "@solana/web3.js";
+import { useConnection } from "@solana/wallet-adapter-react";
 import bs58 from "bs58";
 import { ArrowUpRight } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { PUBLIC_APP_CONFIG } from "@/config/env";
 import { useI18n } from "@/i18n";
 import {
@@ -22,102 +22,141 @@ interface OnChainReceiptItem {
   readonly decoded: DecodedPaymentReceipt;
 }
 
-const COPY_BY_LOCALE = {
-  en: {
-    title: "On-Chain PaymentReceipt Ledger",
-    meta: "Immutable HTTP 402 proofs queried directly from Solana Devnet",
-    viewAria: "View PaymentReceipt PDA on Solana Explorer",
-    confirmedLabel: "Confirmed",
-    receiptLabel: "Receipt",
-    merchantLabel: "Merchant",
-  },
-  es: {
-    title: "Libro On-Chain de PaymentReceipt PDAs",
-    meta: "Pruebas HTTP 402 inmutables leídas directo desde Solana Devnet",
-    viewAria: "Ver PaymentReceipt PDA en Solana Explorer",
-    confirmedLabel: "Confirmado",
-    receiptLabel: "Recibo",
-    merchantLabel: "Comercio",
-  },
-  pt: {
-    title: "Registro On-Chain de PaymentReceipt PDAs",
-    meta: "Provas HTTP 402 imutáveis lidas diretamente da Solana Devnet",
-    viewAria: "Ver PaymentReceipt PDA no Solana Explorer",
-    confirmedLabel: "Confirmado",
-    receiptLabel: "Recibo",
-    merchantLabel: "Recebedor",
-  },
-} as const;
+const RECEIPTS_CACHE_TTL_MS = 10_000;
+const MAX_RECEIPTS_CACHE_ENTRIES = 32;
+
+interface CachedReceiptsEntry {
+  readonly items: readonly OnChainReceiptItem[];
+  readonly cachedAtMs: number;
+  readonly lastTrigger: string | null;
+}
+
+const receiptsCache = new Map<string, CachedReceiptsEntry>();
+let receiptsCacheOverrideForTests: boolean | null = null;
+
+function isReceiptsCacheEnabled(): boolean {
+  if (receiptsCacheOverrideForTests !== null) {
+    return receiptsCacheOverrideForTests;
+  }
+  return process.env.NODE_ENV !== "test";
+}
+
+export function setReceiptsCacheEnabledForTests(enabled: boolean | null): void {
+  receiptsCacheOverrideForTests = enabled;
+}
+
+export function resetReceiptsCacheForTests(): void {
+  receiptsCache.clear();
+}
 
 export function OnChainReceiptsSection({
   vaultPolicy,
+  totalSettled,
   refreshTrigger,
 }: {
   readonly vaultPolicy: string | null;
+  readonly totalSettled?: bigint | null;
   readonly refreshTrigger?: string | null;
 }) {
-  const connection = useMemo(
-    () => new Connection(PUBLIC_APP_CONFIG.solanaRpcUrl, "confirmed"),
-    [],
-  );
-  const { locale } = useI18n();
-  const copy = COPY_BY_LOCALE[locale];
+  const { connection } = useConnection();
+  const { m } = useI18n();
+  const copy = m.payments.receipts;
   const [receipts, setReceipts] = useState<readonly OnChainReceiptItem[]>([]);
 
   useEffect(() => {
     if (
       !vaultPolicy ||
-      (typeof navigator !== "undefined" && /jsdom/i.test(navigator.userAgent))
+      totalSettled === null ||
+      totalSettled === undefined ||
+      totalSettled === 0n ||
+      (typeof navigator !== "undefined" && /jsdom/i.test(navigator.userAgent)) ||
+      typeof connection.getProgramAccounts !== "function"
     ) {
-      setReceipts([]);
+      setReceipts((prev) => (prev.length === 0 ? prev : []));
       return;
     }
 
+    const cacheKey = `${vaultPolicy}:${totalSettled.toString()}`;
+    const cacheEnabled = isReceiptsCacheEnabled();
+    if (cacheEnabled) {
+      const cached = receiptsCache.get(cacheKey);
+      const isTriggerFresh =
+        !refreshTrigger || (cached !== undefined && refreshTrigger === cached.lastTrigger);
+      if (
+        cached &&
+        Date.now() - cached.cachedAtMs < RECEIPTS_CACHE_TTL_MS &&
+        isTriggerFresh
+      ) {
+        setReceipts(cached.items);
+        return;
+      }
+    }
+
     let cancelled = false;
-    connection
-      .getProgramAccounts(PUBLIC_APP_CONFIG.aegisProgramId, {
-        commitment: "confirmed",
-        filters: [
-          {
-            memcmp: {
-              offset: 0,
-              bytes: bs58.encode(PAYMENT_RECEIPT_DISCRIMINATOR),
+    const timer = setTimeout(() => {
+      if (cancelled) {
+        return;
+      }
+      connection
+        .getProgramAccounts(PUBLIC_APP_CONFIG.aegisProgramId, {
+          commitment: "confirmed",
+          filters: [
+            {
+              memcmp: {
+                offset: 0,
+                bytes: bs58.encode(PAYMENT_RECEIPT_DISCRIMINATOR),
+              },
             },
-          },
-          {
-            memcmp: {
-              offset: 8,
-              bytes: vaultPolicy,
+            {
+              memcmp: {
+                offset: 8,
+                bytes: vaultPolicy,
+              },
             },
-          },
-        ],
-      })
-      .then((accounts) => {
-        if (cancelled) {
-          return;
-        }
-        const items: OnChainReceiptItem[] = [];
-        for (const acc of accounts) {
-          try {
-            items.push({
-              pda: acc.pubkey.toBase58(),
-              decoded: decodePaymentReceiptAccount(acc.account.data),
-            });
-          } catch {
-            // Skip malformed accounts
+          ],
+        })
+        .then((accounts) => {
+          if (cancelled) {
+            return;
           }
-        }
-        items.sort((a, b) => Number(b.decoded.paidAt - a.decoded.paidAt));
-        setReceipts(items.slice(0, 5));
-      })
-      .catch(() => {
-        // Non-fatal on rate-limited public RPCs
-      });
+          const items: OnChainReceiptItem[] = [];
+          for (const acc of accounts) {
+            try {
+              items.push({
+                pda: acc.pubkey.toBase58(),
+                decoded: decodePaymentReceiptAccount(acc.account.data),
+              });
+            } catch {
+              // Skip malformed accounts
+            }
+          }
+          items.sort((a, b) => Number(b.decoded.paidAt - a.decoded.paidAt));
+          const topItems = items.slice(0, 5);
+          if (cacheEnabled) {
+            if (receiptsCache.size >= MAX_RECEIPTS_CACHE_ENTRIES) {
+              const oldestKey = receiptsCache.keys().next().value;
+              if (oldestKey !== undefined) {
+                receiptsCache.delete(oldestKey);
+              }
+            }
+            receiptsCache.set(cacheKey, {
+              items: topItems,
+              cachedAtMs: Date.now(),
+              lastTrigger: refreshTrigger ?? null,
+            });
+          }
+          setReceipts(topItems);
+        })
+        .catch(() => {
+          // Non-fatal on rate-limited public RPCs
+        });
+    }, 150);
 
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
-  }, [connection, vaultPolicy, refreshTrigger]);
+  }, [connection, vaultPolicy, totalSettled, refreshTrigger]);
 
   if (receipts.length === 0) {
     return null;

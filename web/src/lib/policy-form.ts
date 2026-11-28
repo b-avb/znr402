@@ -11,6 +11,12 @@ export interface PolicyFormStrings {
   readonly allowlistText: string;
 }
 
+export interface PolicyValidationContext {
+  readonly ownerAddress?: string | null;
+  readonly vaultPolicyAddress?: string | null;
+  readonly vaultAuthorityAddress?: string | null;
+}
+
 export type PolicyValidationResult =
   | { readonly ok: true; readonly draft: PolicyDraftInput }
   | { readonly ok: false; readonly error: string };
@@ -18,6 +24,7 @@ export type PolicyValidationResult =
 export function validatePolicyFormInput(
   input: PolicyFormStrings,
   locale: Locale = DEFAULT_LOCALE,
+  context?: PolicyValidationContext,
 ): PolicyValidationResult {
   const v = getMessages(locale).policy.validation;
 
@@ -53,6 +60,19 @@ export function validatePolicyFormInput(
     };
   }
 
+  const agentBase58 = agentSigner.toBase58();
+  if (
+    (context?.ownerAddress && agentBase58 === context.ownerAddress) ||
+    (context?.vaultPolicyAddress && agentBase58 === context.vaultPolicyAddress) ||
+    (context?.vaultAuthorityAddress &&
+      agentBase58 === context.vaultAuthorityAddress)
+  ) {
+    return {
+      ok: false,
+      error: v.agentMatchesOwnerOrVault,
+    };
+  }
+
   const rawEntries = input.allowlistText
     .split(/[\n,]+/)
     .map((item) => item.trim())
@@ -77,6 +97,17 @@ export function validatePolicyFormInput(
         };
       }
       const canonical = pk.toBase58();
+      if (
+        (context?.vaultPolicyAddress &&
+          canonical === context.vaultPolicyAddress) ||
+        (context?.vaultAuthorityAddress &&
+          canonical === context.vaultAuthorityAddress)
+      ) {
+        return {
+          ok: false,
+          error: v.allowlistSelfVaultAddress,
+        };
+      }
       if (seen.has(canonical)) {
         return {
           ok: false,

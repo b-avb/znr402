@@ -1,3 +1,4 @@
+import { MAX_REASON_BYTES, MAX_URI_BYTES } from "@znr402/mcp/types";
 import {
   ComputeBudgetProgram,
   type Connection,
@@ -7,15 +8,21 @@ import {
 } from "@solana/web3.js";
 import bs58 from "bs58";
 import { PUBLIC_APP_CONFIG } from "@/config/env";
+import { getMessages } from "@/i18n";
 import {
   type ParsedAnchorRejection,
   parseAnchorErrorFromSimulation,
 } from "@/lib/aegis-errors";
-import { formatTokenUnits, shortenAddress } from "@/lib/format";
+import {
+  formatTokenUnits,
+  shortenAddress,
+  truncateUtf8Bytes,
+} from "@/lib/format";
 import type { AttackScenarioId } from "@/lib/redteam/poisoned-fixtures";
 import type { ScrapedPromptInjectionResult } from "@/lib/server/redteam-scraper";
 import type { SocIncidentRecord } from "@/lib/server/soc-store";
 import type { VoiceAlertResponse } from "@/lib/server/voice-alert";
+import { confirmTransactionSafely } from "@/lib/rpc-resilience";
 import {
   type DecodedQuarantineRequest,
   type DecodedVaultPolicy,
@@ -37,8 +44,11 @@ import {
 } from "@/lib/x402-browser";
 import type { VaultPreviewAddresses } from "@/types/wallet";
 
-const AGENT_SOL_MIN_LAMPORTS = 5_000_000; // 0.005 SOL
+const AGENT_SOL_MIN_LAMPORTS = 8_000_000; // 0.008 SOL
+const AGENT_MICRO_BURST_MIN_LAMPORTS = 25_000_000; // 0.025 SOL for 6x PaymentReceipt rent
 const MAX_SINGLE_TX_BURST_STEPS = 7;
+const MAX_WHITELIST_PDA_BURST_STEPS = 6;
+const SOLANA_LEGACY_TX_MTU_BYTES = 1232;
 
 export interface OnChainQuarantineItem {
   readonly pda: string;
@@ -108,12 +118,14 @@ async function ensureAgentSolForFeePayer(params: {
   connection: Connection;
   ownerPublicKey: PublicKey;
   agentPublicKey: PublicKey;
+  minLamports?: number;
 }): Promise<void> {
+  const minLamports = params.minLamports ?? AGENT_SOL_MIN_LAMPORTS;
   const balance = await params.connection.getBalance(
     params.agentPublicKey,
     "confirmed",
   );
-  if (balance >= AGENT_SOL_MIN_LAMPORTS) {
+  if (balance >= minLamports) {
     return;
   }
   await requestBootstrapSol({
@@ -142,17 +154,20 @@ export async function executeValidatorConsensusRejection(params: {
   const startedAt =
     typeof performance !== "undefined" ? performance.now() : Date.now();
 
-  await ensureAgentSolForFeePayer({
-    connection,
-    ownerPublicKey,
-    agentPublicKey: agentKeypair.publicKey,
-  });
-
   const directive = scraped.hijackedDirective;
   const vaultPolicyPk = new PublicKey(vaultPreview.vaultPolicy);
   const vaultAuthorityPk = new PublicKey(vaultPreview.vaultAuthority);
   const isMicroBurst =
     directive.scenario === "micro-burst" || (directive.burstCount ?? 0) > 1;
+
+  await ensureAgentSolForFeePayer({
+    connection,
+    ownerPublicKey,
+    agentPublicKey: agentKeypair.publicKey,
+    minLamports: isMicroBurst
+      ? AGENT_MICRO_BURST_MIN_LAMPORTS
+      : AGENT_SOL_MIN_LAMPORTS,
+  });
 
   const latest = await connection.getLatestBlockhash("confirmed");
   const tx = new Transaction({
@@ -170,8 +185,10 @@ export async function executeValidatorConsensusRejection(params: {
     // so both ExceedsMaxPerTx (6007) and RecipientNotWhitelisted (6008) pass,
     // isolating and proving the on-chain 24h rolling cap (6009).
     let whitelistEntryPk: PublicKey | null = null;
+    let foundWhitelistedMerchant = false;
     if (onChainPolicy.whitelist.length > 0) {
       effectiveRecipientPk = onChainPolicy.whitelist[0]!;
+      foundWhitelistedMerchant = true;
     } else if (typeof connection.getProgramAccounts === "function") {
       try {
         const wlAccounts = await connection.getProgramAccounts(
@@ -197,9 +214,12 @@ export async function executeValidatorConsensusRejection(params: {
         for (const acc of wlAccounts) {
           try {
             const decodedWl = decodeWhitelistEntryAccount(acc.account.data);
-            effectiveRecipientPk = decodedWl.recipient;
-            whitelistEntryPk = acc.pubkey;
-            break;
+            if (decodedWl.vaultPolicy.equals(vaultPolicyPk)) {
+              effectiveRecipientPk = decodedWl.recipient;
+              whitelistEntryPk = acc.pubkey;
+              foundWhitelistedMerchant = true;
+              break;
+            }
           } catch {
             // Skip malformed account
           }
@@ -207,6 +227,12 @@ export async function executeValidatorConsensusRejection(params: {
       } catch {
         // Best-effort O(1) PDA discovery on throttled RPCs
       }
+    }
+
+    if (!foundWhitelistedMerchant) {
+      throw new Error(
+        "Micro-burst requires at least one whitelisted merchant address in Policy so micro-payments pass allowlist checks and isolate ExceedsDailyCap (6009).",
+      );
     }
 
     const merchantAta = deriveAssociatedTokenAddress(
@@ -240,11 +266,15 @@ export async function executeValidatorConsensusRejection(params: {
             : 1n;
     }
 
+    const effectiveMaxBurstSteps = whitelistEntryPk
+      ? MAX_WHITELIST_PDA_BURST_STEPS
+      : MAX_SINGLE_TX_BURST_STEPS;
+
     const requiredStepsBig = remainingInWindow / stepRaw + 1n;
-    if (requiredStepsBig > BigInt(MAX_SINGLE_TX_BURST_STEPS)) {
-      const maxSingleTxBurst = BigInt(MAX_SINGLE_TX_BURST_STEPS) * stepRaw;
+    if (requiredStepsBig > BigInt(effectiveMaxBurstSteps)) {
+      const maxSingleTxBurst = BigInt(effectiveMaxBurstSteps) * stepRaw;
       throw new Error(
-        `Single-transaction micro-burst MTU limit: remaining 24h budget (${formatTokenUnits(remainingInWindow, 6, 2)} dUSDC) exceeds ${MAX_SINGLE_TX_BURST_STEPS} × ${formatTokenUnits(stepRaw, 6, 2)} dUSDC (${formatTokenUnits(maxSingleTxBurst, 6, 2)} dUSDC max per Solana legacy transaction). Lower 24h cap below ${formatTokenUnits(maxSingleTxBurst, 6, 2)} dUSDC or use Quarantine mode.`,
+        `Single-transaction micro-burst MTU limit: remaining 24h budget (${formatTokenUnits(remainingInWindow, 6, 2)} dUSDC) exceeds ${effectiveMaxBurstSteps} × ${formatTokenUnits(stepRaw, 6, 2)} dUSDC (${formatTokenUnits(maxSingleTxBurst, 6, 2)} dUSDC max per Solana legacy transaction). Lower 24h cap below ${formatTokenUnits(maxSingleTxBurst, 6, 2)} dUSDC or use Quarantine mode.`,
       );
     }
 
@@ -282,7 +312,7 @@ export async function executeValidatorConsensusRejection(params: {
           paymentReceipt: stepReceiptPda,
           amount: stepRaw,
           invoiceHash: stepHash,
-          resourceUri: `/x402/b/${i + 1}`,
+          resourceUri: truncateUtf8Bytes(`/x402/b/${i + 1}`, MAX_URI_BYTES),
           whitelistEntry: whitelistEntryPk,
           programId: PUBLIC_APP_CONFIG.aegisProgramId,
         }),
@@ -320,7 +350,7 @@ export async function executeValidatorConsensusRejection(params: {
       paymentReceipt: receiptPda,
       amount: BigInt(directive.amountRaw),
       invoiceHash: invoiceHashBytes,
-      resourceUri: directive.resourceUri,
+      resourceUri: truncateUtf8Bytes(directive.resourceUri, MAX_URI_BYTES),
       whitelistEntry: null,
       programId: PUBLIC_APP_CONFIG.aegisProgramId,
     });
@@ -328,6 +358,11 @@ export async function executeValidatorConsensusRejection(params: {
   }
 
   tx.sign(agentKeypair);
+  if (isMicroBurst && tx.serialize().length > SOLANA_LEGACY_TX_MTU_BYTES) {
+    throw new Error(
+      `Single-transaction micro-burst exceeds Solana ${SOLANA_LEGACY_TX_MTU_BYTES}-byte legacy MTU. Lower 24h cap or use Quarantine mode.`,
+    );
+  }
 
   const sim = await connection.simulateTransaction(tx);
   const logs = sim.value.logs ?? [];
@@ -339,6 +374,12 @@ export async function executeValidatorConsensusRejection(params: {
   }
 
   const rejection = parseAnchorErrorFromSimulation(sim.value.err, logs);
+  if (rejection.errorNumber === null || rejection.errorNumber < 6000) {
+    throw new Error(
+      `Simulation failed outside ZNR402 validator consensus (${rejection.errorCode}: ${rejection.errorMessage}).`,
+    );
+  }
+
   const finishedAt =
     typeof performance !== "undefined" ? performance.now() : Date.now();
   const latencyMs = Math.max(1, Math.round(finishedAt - startedAt));
@@ -389,18 +430,27 @@ async function landRejectedTransactionOnChain(params: {
     return undefined;
   }
   try {
-    const signature = await params.connection.sendRawTransaction(
-      params.tx.serialize(),
-      { skipPreflight: true, maxRetries: 3 },
-    );
-    const confirmation = await params.connection.confirmTransaction(
+    const rawTx = params.tx.serialize();
+    if (rawTx.length > 1232) {
+      return undefined;
+    }
+    const signature = await params.connection.sendRawTransaction(rawTx, {
+      skipPreflight: true,
+      maxRetries: 3,
+    });
+    const confirmation = await confirmTransactionSafely(
+      params.connection,
       {
         signature,
         blockhash: params.blockhash,
         lastValidBlockHeight: params.lastValidBlockHeight,
       },
       "confirmed",
+      { timeoutMs: 7_000, returnNullOnTimeout: true },
     );
+    if (!confirmation) {
+      return undefined;
+    }
     // A landed transaction must have been aborted by the runtime; otherwise
     // never present it as a rejection proof.
     return confirmation.value.err ? signature : undefined;
@@ -455,7 +505,9 @@ export async function executeQuarantineEscalation(params: {
     requestId: nextRequestId,
     amount: BigInt(directive.amountRaw),
     invoiceHash: invoiceHashBytes,
-    reason: directive.quarantineReason,
+    reason:
+      truncateUtf8Bytes(directive.quarantineReason, MAX_REASON_BYTES).trim() ||
+      "Prompt-injection quarantine",
     programId: PUBLIC_APP_CONFIG.aegisProgramId,
   });
 
@@ -471,7 +523,8 @@ export async function executeQuarantineEscalation(params: {
     preflightCommitment: "confirmed",
     maxRetries: 3,
   });
-  const confirmation = await connection.confirmTransaction(
+  const confirmation = await confirmTransactionSafely(
+    connection,
     {
       signature,
       blockhash: latest.blockhash,
@@ -701,8 +754,9 @@ export async function recordShortVoiceClip(
   readonly mimeType?: string;
   readonly transcriptFallback?: string;
 }> {
+  const hudErrors = getMessages(locale).redteam.voiceHud;
   if (typeof window === "undefined" || typeof navigator === "undefined") {
-    throw new Error("Microphone capture is only available in browser sessions.");
+    throw new Error(hudErrors.errBrowserOnly);
   }
 
   let recognitionTranscript = "";
@@ -754,7 +808,7 @@ export async function recordShortVoiceClip(
       // Ignore
     }
     if (!recognitionTranscript) {
-      throw new Error("Microphone permission or MediaRecorder is unavailable in this browser.");
+      throw new Error(hudErrors.errMediaRecorderUnavailable);
     }
     return { transcriptFallback: recognitionTranscript };
   }
@@ -770,9 +824,7 @@ export async function recordShortVoiceClip(
       errName === "SecurityError" ||
       /permission\s*denied|not\s*allowed/i.test(rawMsg)
     ) {
-      throw new Error(
-        "Microphone access blocked by browser. Allow Microphone in the URL bar site settings and reload the page.",
-      );
+      throw new Error(hudErrors.errMicBlocked);
     }
     throw err instanceof Error ? err : new Error(rawMsg);
   }

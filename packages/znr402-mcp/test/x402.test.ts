@@ -234,4 +234,88 @@ describe("x402 codec & challenge parser", () => {
       Buffer.from(parsedChallenge.invoiceHashBytes).equals(Buffer.from(padded)),
     ).toBe(true);
   });
+
+  it("selects Solana entry from multi-chain accepts, rejects non-string/non-byte invoiceHash, handles cross-realm Uint8Array, and normalizes decodeXPaymentHeader (MCP-L3, MCP-H1)", async () => {
+    const vm = await import("node:vm");
+    const { deriveVaultAddresses } = await import("../src/pda.js");
+    const multiChainResp = new Response(
+      JSON.stringify({
+        accepts: [
+          {
+            network: "base",
+            maxAmountRequired: "1000000",
+            payTo: "0x1111111111111111111111111111111111111111",
+            asset: "0x2222222222222222222222222222222222222222",
+          },
+          {
+            network: "solana-devnet",
+            maxAmountRequired: "2500000",
+            payTo: merchant.toBase58(),
+            asset: mint.toBase58(),
+            resource: "https://api.merchant.dev/solana-entry",
+            extra: { invoiceHash: "solana-multi-01" },
+          },
+        ],
+      }),
+      { status: 402 },
+    );
+    const parsedMulti = await parseX402Challenge(multiChainResp);
+    expect(parsedMulti.amount).toBe(2_500_000n);
+    expect(parsedMulti.recipient.equals(merchant)).toBe(true);
+    expect(parsedMulti.mint.equals(mint)).toBe(true);
+    expect(parsedMulti.resourceUri).toBe("https://api.merchant.dev/solana-entry");
+
+    for (const badHash of [12345, { nested: true }, true]) {
+      const badHashResp = new Response(
+        JSON.stringify({
+          amount: "1000000",
+          recipient: merchant.toBase58(),
+          mint: mint.toBase58(),
+          invoiceHash: badHash,
+        }),
+        { status: 402 },
+      );
+      await expect(parseX402Challenge(badHashResp)).rejects.toMatchObject({
+        code: "INVALID_INVOICE_HASH",
+      });
+    }
+
+    const expectedBytes = createHash("sha256").update("vm-hash", "utf8").digest();
+    const vmUint8Factory = vm.runInNewContext(
+      "(arr) => Uint8Array.from(arr)",
+    ) as (arr: number[]) => Uint8Array;
+    const crossRealmHash = vmUint8Factory(Array.from(expectedBytes));
+    expect(crossRealmHash instanceof Uint8Array).toBe(false);
+    expect(
+      Buffer.from(normalizeInvoiceHash32(crossRealmHash)).equals(expectedBytes),
+    ).toBe(true);
+
+    const proofWithMixedCaseHash = {
+      signature: makeValidBase58Sig(),
+      receiptPda: Keypair.generate().publicKey.toBase58(),
+      invoiceHash: `0x${"AbCdEf01".repeat(8)}`,
+      vaultPolicy: deriveVaultAddresses(merchant, "norm-test").vaultPolicy.toBase58(),
+      amount: "2000000",
+      recipient: merchant.toBase58(),
+      mint: mint.toBase58(),
+    };
+    const decoded = decodeXPaymentHeader(
+      encodeXPaymentHeader(proofWithMixedCaseHash),
+    );
+    expect(decoded.invoiceHash).toBe("abcdef01".repeat(8));
+
+    const ac = new AbortController();
+    const stalled402 = new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('{"amount":"1000"'));
+        },
+      }),
+      { status: 402 },
+    );
+    setTimeout(() => ac.abort(), 20);
+    await expect(
+      parseX402Challenge(stalled402, "https://api.merchant.dev/stall", 64 * 1024, ac.signal),
+    ).rejects.toMatchObject({ code: "REQUEST_TIMEOUT" });
+  });
 });

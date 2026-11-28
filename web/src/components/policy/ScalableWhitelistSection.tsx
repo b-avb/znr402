@@ -1,16 +1,19 @@
 "use client";
 
-import { Connection, PublicKey, Transaction } from "@solana/web3.js";
+import { useConnection } from "@solana/wallet-adapter-react";
+import { PublicKey, Transaction } from "@solana/web3.js";
 import bs58 from "bs58";
 import { ArrowUpRight } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { TxFeedbackBanner } from "@/components/ui/TxFeedbackBanner";
 import { PUBLIC_APP_CONFIG } from "@/config/env";
 import { useOwnerWallet } from "@/hooks/useOwnerWallet";
+import { useOptionalVaultControl } from "@/hooks/useVaultControl";
 import { useI18n } from "@/i18n";
 import { formatBlockchainError } from "@/lib/aegis-errors";
 import { explorerAddressUrl, shortenAddress } from "@/lib/format";
+import { runWithRpcCacheBypass, sleepWithAbort } from "@/lib/rpc-resilience";
 import {
   type DecodedWhitelistEntry,
   WHITELIST_ENTRY_DISCRIMINATOR,
@@ -29,55 +32,116 @@ interface OnChainWhitelistItem {
   readonly decoded: DecodedWhitelistEntry;
 }
 
-const COPY_BY_LOCALE = {
-  en: {
-    title: "Scalable O(1) Merchant PDAs",
-    meta: "Unlimited WhitelistEntry PDAs beyond the 16-address inline vector",
-    placeholder: "Merchant base58 address for O(1) PDA",
-    addBtn: "Add O(1) PDA",
-    addingBtn: "Adding…",
-    reclaimBtn: "Reclaim Rent",
-    removingBtn: "Closing…",
-    addedStatus: "Added O(1) WhitelistEntry PDA on Solana Devnet",
-    removedStatus: "Removed WhitelistEntry PDA and reclaimed rent SOL",
-    invalidKey: "Enter a valid non-default Solana base58 merchant address.",
-    viewPdaAria: "View WhitelistEntry PDA on Solana Explorer",
-  },
-  es: {
-    title: "PDAs Escalables O(1) de Comercios",
-    meta: "WhitelistEntry PDAs ilimitados más allá del vector integrado de 16",
-    placeholder: "Dirección base58 del comercio para PDA O(1)",
-    addBtn: "Añadir PDA O(1)",
-    addingBtn: "Añadiendo…",
-    reclaimBtn: "Recuperar Renta",
-    removingBtn: "Cerrando…",
-    addedStatus: "WhitelistEntry PDA O(1) creado en Solana Devnet",
-    removedStatus: "WhitelistEntry PDA cerrado y renta SOL recuperada",
-    invalidKey: "Ingresa una clave pública base58 de Solana válida.",
-    viewPdaAria: "Ver WhitelistEntry PDA en Solana Explorer",
-  },
-  pt: {
-    title: "PDAs Escaláveis O(1) de Recebedores",
-    meta: "WhitelistEntry PDAs ilimitados além do vetor integrado de 16",
-    placeholder: "Endereço base58 do recebedor para PDA O(1)",
-    addBtn: "Adicionar PDA O(1)",
-    addingBtn: "Adicionando…",
-    reclaimBtn: "Recuperar Aluguel",
-    removingBtn: "Fechando…",
-    addedStatus: "WhitelistEntry PDA O(1) criado na Solana Devnet",
-    removedStatus: "WhitelistEntry PDA fechado e aluguel SOL recuperado",
-    invalidKey: "Informe uma chave pública base58 da Solana válida.",
-    viewPdaAria: "Ver WhitelistEntry PDA no Solana Explorer",
-  },
-} as const;
+const WHITELIST_CACHE_TTL_MS = 10_000;
+const MAX_WHITELIST_CACHE_ENTRIES = 32;
+const OPTIMISTIC_ADD_GRACE_MS = 30_000;
+const POST_ADD_RETRY_DELAYS_MS: readonly number[] = [300, 600];
+
+interface CachedWhitelistEntry {
+  readonly entries: readonly OnChainWhitelistItem[];
+  readonly cachedAtMs: number;
+}
+
+interface OptimisticWhitelistRecord {
+  readonly item: OnChainWhitelistItem;
+  readonly expiresAtMs: number;
+}
+
+const whitelistCache = new Map<string, CachedWhitelistEntry>();
+const optimisticAddsByPolicy = new Map<
+  string,
+  Map<string, OptimisticWhitelistRecord>
+>();
+let whitelistCacheOverrideForTests: boolean | null = null;
+
+function isWhitelistCacheEnabled(): boolean {
+  if (whitelistCacheOverrideForTests !== null) {
+    return whitelistCacheOverrideForTests;
+  }
+  return process.env.NODE_ENV !== "test";
+}
+
+export function setWhitelistCacheEnabledForTests(enabled: boolean | null): void {
+  whitelistCacheOverrideForTests = enabled;
+}
+
+export function resetWhitelistCacheForTests(): void {
+  whitelistCache.clear();
+  optimisticAddsByPolicy.clear();
+}
+
+function mergeAndSortWhitelistEntries(
+  base: readonly OnChainWhitelistItem[],
+  extras: readonly OnChainWhitelistItem[],
+): OnChainWhitelistItem[] {
+  const byPda = new Map<string, OnChainWhitelistItem>();
+  for (const item of extras) {
+    byPda.set(item.pda, item);
+  }
+  for (const item of base) {
+    byPda.set(item.pda, item);
+  }
+  return Array.from(byPda.values()).sort((a, b) => {
+    if (b.decoded.addedAt !== a.decoded.addedAt) {
+      return b.decoded.addedAt > a.decoded.addedAt ? 1 : -1;
+    }
+    return a.pda.localeCompare(b.pda);
+  });
+}
+
+function getActiveOptimisticAdds(
+  vaultPolicy: string,
+  nowMs = Date.now(),
+): OnChainWhitelistItem[] {
+  const policyMap = optimisticAddsByPolicy.get(vaultPolicy);
+  if (!policyMap || policyMap.size === 0) {
+    return [];
+  }
+  const active: OnChainWhitelistItem[] = [];
+  for (const [pda, record] of policyMap.entries()) {
+    if (record.expiresAtMs <= nowMs) {
+      policyMap.delete(pda);
+    } else {
+      active.push(record.item);
+    }
+  }
+  if (policyMap.size === 0) {
+    optimisticAddsByPolicy.delete(vaultPolicy);
+  }
+  return active;
+}
+
+function recordOptimisticAdd(
+  vaultPolicy: string,
+  item: OnChainWhitelistItem,
+  nowMs = Date.now(),
+): void {
+  let policyMap = optimisticAddsByPolicy.get(vaultPolicy);
+  if (!policyMap) {
+    policyMap = new Map<string, OptimisticWhitelistRecord>();
+    optimisticAddsByPolicy.set(vaultPolicy, policyMap);
+  }
+  policyMap.set(item.pda, {
+    item,
+    expiresAtMs: nowMs + OPTIMISTIC_ADD_GRACE_MS,
+  });
+}
+
+function removeOptimisticAdd(vaultPolicy: string, pda: string): void {
+  const policyMap = optimisticAddsByPolicy.get(vaultPolicy);
+  if (!policyMap) {
+    return;
+  }
+  policyMap.delete(pda);
+  if (policyMap.size === 0) {
+    optimisticAddsByPolicy.delete(vaultPolicy);
+  }
+}
 
 export function ScalableWhitelistSection() {
-  const connection = useMemo(
-    () => new Connection(PUBLIC_APP_CONFIG.solanaRpcUrl, "confirmed"),
-    [],
-  );
-  const { locale } = useI18n();
-  const copy = COPY_BY_LOCALE[locale];
+  const { connection } = useConnection();
+  const { locale, m } = useI18n();
+  const copy = m.policy.scalableWhitelist;
   const {
     publicKey: ownerPublicKey,
     canSignAnchorTransactions,
@@ -86,64 +150,139 @@ export function ScalableWhitelistSection() {
     refreshSolBalance,
     signOwnerTransaction,
   } = useOwnerWallet();
+  const vaultControl = useOptionalVaultControl();
 
   const [recipientInput, setRecipientInput] = useState("");
   const [entries, setEntries] = useState<readonly OnChainWhitelistItem[]>([]);
+  const [loadingEntries, setLoadingEntries] = useState(false);
+  const [rpcQueryError, setRpcQueryError] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [lastSig, setLastSig] = useState<string | null>(null);
   const [statusLabel, setStatusLabel] = useState<string | null>(null);
   const busyLockRef = useRef<boolean>(false);
-
-  const loadEntries = useCallback(async () => {
-    if (
-      !vaultPreview ||
-      (typeof navigator !== "undefined" && /jsdom/i.test(navigator.userAgent))
-    ) {
-      setEntries([]);
-      return;
-    }
-    try {
-      const accounts = await connection.getProgramAccounts(
-        PUBLIC_APP_CONFIG.aegisProgramId,
-        {
-          commitment: "confirmed",
-          filters: [
-            {
-              memcmp: {
-                offset: 0,
-                bytes: bs58.encode(WHITELIST_ENTRY_DISCRIMINATOR),
-              },
-            },
-            {
-              memcmp: {
-                offset: 8,
-                bytes: vaultPreview.vaultPolicy,
-              },
-            },
-          ],
-        },
-      );
-      const parsed: OnChainWhitelistItem[] = [];
-      for (const acc of accounts) {
-        try {
-          parsed.push({
-            pda: acc.pubkey.toBase58(),
-            decoded: decodeWhitelistEntryAccount(acc.account.data),
-          });
-        } catch {
-          // Ignore malformed accounts
-        }
-      }
-      parsed.sort((a, b) => Number(b.decoded.addedAt - a.decoded.addedAt));
-      setEntries(parsed);
-    } catch {
-      // Non-fatal on public RPCs that throttle getProgramAccounts
-    }
-  }, [connection, vaultPreview]);
+  const mountedRef = useRef<boolean>(true);
+  const activeVaultPolicyRef = useRef<string | null>(
+    vaultPreview?.vaultPolicy ?? null,
+  );
 
   useEffect(() => {
-    void loadEntries();
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    activeVaultPolicyRef.current = vaultPreview?.vaultPolicy ?? null;
+  }, [vaultPreview?.vaultPolicy]);
+
+  const loadEntries = useCallback(
+    async (
+      forceRefresh = false,
+    ): Promise<{ readonly rawPdas: Set<string>; readonly entries: readonly OnChainWhitelistItem[] } | null> => {
+      if (
+        !vaultPreview ||
+        (typeof navigator !== "undefined" && /jsdom/i.test(navigator.userAgent)) ||
+        typeof connection.getProgramAccounts !== "function"
+      ) {
+        const preserved = vaultPreview
+          ? mergeAndSortWhitelistEntries([], getActiveOptimisticAdds(vaultPreview.vaultPolicy))
+          : [];
+        setEntries((prev) =>
+          prev.length === 0 && preserved.length === 0 ? prev : preserved,
+        );
+        setLoadingEntries(false);
+        setRpcQueryError(false);
+        return null;
+      }
+
+      const cacheEnabled = isWhitelistCacheEnabled();
+      if (cacheEnabled && !forceRefresh) {
+        const cached = whitelistCache.get(vaultPreview.vaultPolicy);
+        if (cached && Date.now() - cached.cachedAtMs < WHITELIST_CACHE_TTL_MS) {
+          const mergedCached = mergeAndSortWhitelistEntries(
+            cached.entries,
+            getActiveOptimisticAdds(vaultPreview.vaultPolicy),
+          );
+          setEntries(mergedCached);
+          setLoadingEntries(false);
+          setRpcQueryError(false);
+          return {
+            rawPdas: new Set(cached.entries.map((entry) => entry.pda)),
+            entries: mergedCached,
+          };
+        }
+      }
+
+      setLoadingEntries(true);
+      setRpcQueryError(false);
+      try {
+        const accounts = await connection.getProgramAccounts(
+          PUBLIC_APP_CONFIG.aegisProgramId,
+          {
+            commitment: "confirmed",
+            filters: [
+              {
+                memcmp: {
+                  offset: 0,
+                  bytes: bs58.encode(WHITELIST_ENTRY_DISCRIMINATOR),
+                },
+              },
+              {
+                memcmp: {
+                  offset: 8,
+                  bytes: vaultPreview.vaultPolicy,
+                },
+              },
+            ],
+          },
+        );
+        const parsed: OnChainWhitelistItem[] = [];
+        const rawPdas = new Set<string>();
+        for (const acc of accounts) {
+          try {
+            const pda = acc.pubkey.toBase58();
+            rawPdas.add(pda);
+            removeOptimisticAdd(vaultPreview.vaultPolicy, pda);
+            parsed.push({
+              pda,
+              decoded: decodeWhitelistEntryAccount(acc.account.data),
+            });
+          } catch {
+            // Ignore malformed accounts
+          }
+        }
+        const merged = mergeAndSortWhitelistEntries(
+          parsed,
+          getActiveOptimisticAdds(vaultPreview.vaultPolicy),
+        );
+        if (cacheEnabled) {
+          if (whitelistCache.size >= MAX_WHITELIST_CACHE_ENTRIES) {
+            const oldestKey = whitelistCache.keys().next().value;
+            if (oldestKey !== undefined) {
+              whitelistCache.delete(oldestKey);
+            }
+          }
+          whitelistCache.set(vaultPreview.vaultPolicy, {
+            entries: merged,
+            cachedAtMs: Date.now(),
+          });
+        }
+        setEntries(merged);
+        return { rawPdas, entries: merged };
+      } catch {
+        setRpcQueryError(true);
+        return null;
+      } finally {
+        setLoadingEntries(false);
+      }
+    },
+    [connection, vaultPreview],
+  );
+
+  useEffect(() => {
+    void loadEntries(false);
   }, [loadEntries]);
 
   if (!vaultPreview) {
@@ -163,6 +302,14 @@ export function ScalableWhitelistSection() {
         setError(copy.invalidKey);
         return;
       }
+      const canonical = recipientPk.toBase58();
+      if (
+        canonical === vaultPreview.vaultPolicy ||
+        canonical === vaultPreview.vaultAuthority
+      ) {
+        setError(m.policy.validation.allowlistSelfVaultAddress);
+        return;
+      }
     } catch {
       setError(copy.invalidKey);
       return;
@@ -176,7 +323,7 @@ export function ScalableWhitelistSection() {
         await refreshSolBalance();
       }
       const vaultPolicyPk = new PublicKey(vaultPreview.vaultPolicy);
-      const [entryPda] = deriveWhitelistEntryPdaBrowser(
+      const [entryPda, entryBump] = deriveWhitelistEntryPdaBrowser(
         vaultPolicyPk,
         recipientPk,
         PUBLIC_APP_CONFIG.aegisProgramId,
@@ -194,11 +341,44 @@ export function ScalableWhitelistSection() {
         tx: new Transaction().add(ix),
         signOwnerTransaction,
       });
+      const entryPdaStr = entryPda.toBase58();
+      const optimisticItem: OnChainWhitelistItem = {
+        pda: entryPdaStr,
+        decoded: {
+          vaultPolicy: vaultPolicyPk,
+          recipient: recipientPk,
+          bump: entryBump,
+          addedAt: BigInt(Math.floor(Date.now() / 1000)),
+        },
+      };
+
       setRecipientInput("");
       setLastSig(sig);
       setStatusLabel(copy.addedStatus);
-      await loadEntries();
-      await refreshSolBalance();
+      recordOptimisticAdd(vaultPreview.vaultPolicy, optimisticItem);
+      setEntries((prev) => mergeAndSortWhitelistEntries(prev, [optimisticItem]));
+      whitelistCache.delete(vaultPreview.vaultPolicy);
+
+      await runWithRpcCacheBypass(async () => {
+        let result = await loadEntries(true);
+        if (!result?.rawPdas.has(entryPdaStr)) {
+          for (const delayMs of POST_ADD_RETRY_DELAYS_MS) {
+            await sleepWithAbort(delayMs);
+            if (
+              !mountedRef.current ||
+              activeVaultPolicyRef.current !== vaultPreview.vaultPolicy
+            ) {
+              return;
+            }
+            whitelistCache.delete(vaultPreview.vaultPolicy);
+            result = await loadEntries(true);
+            if (result?.rawPdas.has(entryPdaStr)) {
+              break;
+            }
+          }
+        }
+        await refreshSolBalance();
+      });
     } catch (err: unknown) {
       setError(formatBlockchainError(err, locale));
     } finally {
@@ -230,8 +410,15 @@ export function ScalableWhitelistSection() {
       });
       setLastSig(sig);
       setStatusLabel(copy.removedStatus);
-      await loadEntries();
-      await refreshSolBalance();
+      removeOptimisticAdd(vaultPreview.vaultPolicy, item.pda);
+      setEntries((prev) => prev.filter((entry) => entry.pda !== item.pda));
+      whitelistCache.delete(vaultPreview.vaultPolicy);
+      await runWithRpcCacheBypass(async () => {
+        await Promise.all([
+          loadEntries(true),
+          vaultControl ? vaultControl.refreshVaultState() : Promise.resolve(),
+        ]);
+      });
     } catch (err: unknown) {
       setError(formatBlockchainError(err, locale));
     } finally {
@@ -280,6 +467,15 @@ export function ScalableWhitelistSection() {
         signature={lastSig}
       />
 
+      {rpcQueryError && entries.length > 0 ? (
+        <div
+          role="status"
+          className="mt-3 border-t border-white/[0.06] pt-3 font-mono text-[12px] text-zinc-500"
+        >
+          {copy.rpcErrorState}
+        </div>
+      ) : null}
+
       {entries.length > 0 ? (
         <div className="mt-3 divide-y divide-white/[0.06] border-y border-white/[0.06]">
           {entries.map((entry) => (
@@ -327,7 +523,15 @@ export function ScalableWhitelistSection() {
             </div>
           ))}
         </div>
-      ) : null}
+      ) : (
+        <div className="mt-3 border-y border-white/[0.06] py-3 font-mono text-[12px] text-zinc-500">
+          {rpcQueryError
+            ? copy.rpcErrorState
+            : loadingEntries
+              ? copy.loadingState
+              : copy.emptyState}
+        </div>
+      )}
     </div>
   );
 }

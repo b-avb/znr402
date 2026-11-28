@@ -31,7 +31,10 @@ vi.mock("@/hooks/useVaultControl", async () => {
   };
 });
 
+const stableMockConnection = {};
+
 vi.mock("@solana/wallet-adapter-react", () => ({
+  useConnection: () => ({ connection: stableMockConnection }),
   useWallet: () => ({
     wallets: mockWallets,
     wallet: mockActiveWallet,
@@ -147,7 +150,7 @@ function buildMockVault(
     lastSignature: null,
     lastActionLabel: null,
     clearActionFeedback: vi.fn(),
-    refreshVaultState: vi.fn(async () => {}),
+    refreshVaultState: vi.fn(async () => null),
     initializeVault: vi.fn(async () => {}),
     mintJudgeDusdc: vi.fn(async () => {}),
     setVaultFreeze: vi.fn(async () => null),

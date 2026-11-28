@@ -110,6 +110,8 @@ export const esMessages: Messages = {
     defaultVaultTitle: "Bóveda del Agente",
     balanceUnavailable: "Saldo no disponible",
     fundWallet: "Fondear Billetera",
+    faucetDisabledNotice:
+      "El faucet dUSDC del servidor está deshabilitado en este entorno. Fondea la cuenta del cofre directamente o vía Pollar.",
     perTxCap: "Límite por Transacción",
     remaining24hBudget: "Presupuesto Restante 24h",
     default24hCap: "Tope Diario Base (24h)",
@@ -123,6 +125,11 @@ export const esMessages: Messages = {
     authorizedAgentMeta: "Clave de sesión x402 acotada",
     configureSpendPolicy: "Configurar políticas de gasto",
     viewAllPdaAddresses: "Ver todas las direcciones PDA derivadas",
+    pollarFund: {
+      btn: "Enviar al PDA con Pollar",
+      sending: "Abriendo Pollar…",
+      cancelled: "Transferencia en Pollar cancelada o incompleta.",
+    },
   },
   withdraw: {
     label: "Retirar al Propietario",
@@ -137,7 +144,7 @@ export const esMessages: Messages = {
     errConnectAndValidId:
       "Conecta una billetera propietaria e ingresa un ID de bóveda válido.",
     errDusdcUnavailable:
-      "El mint dUSDC en Devnet no está disponible. Verifica la conexión RPC e inténtalo de nuevo.",
+      "La configuración del mint dUSDC en Devnet no está disponible.",
     errConnectFirst: "Conecta primero una billetera propietaria.",
     vaultInitialized: "Bóveda inicializada en Devnet",
     minted100Dusdc: "100.00 dUSDC acuñados en la bóveda",
@@ -207,6 +214,14 @@ export const esMessages: Messages = {
       unlockedFeedTitle: "Feed de Inteligencia Desbloqueado",
       unlockedFeedMeta: "Verificado contra PaymentReceipt PDA en Solana Devnet",
     },
+    receipts: {
+      title: "Libro On-Chain de PaymentReceipt PDAs",
+      meta: "Pruebas HTTP 402 inmutables leídas directo desde Solana Devnet",
+      viewAria: "Ver PaymentReceipt PDA en Solana Explorer",
+      confirmedLabel: "Confirmado",
+      receiptLabel: "Recibo",
+      merchantLabel: "Comercio",
+    },
     mcp: {
       title: "Integrar vía MCP / SDK",
       subtitle:
@@ -217,6 +232,11 @@ export const esMessages: Messages = {
       sdkHeading: "SDK TypeScript (@znr402/mcp)",
       copySdk: "Copiar SDK",
       copySdkAria: "Copiar fragmento del SDK TypeScript",
+      includeKey: "Incluir clave de sesión viva",
+      redactKey: "Ocultar clave de sesión",
+      rotateKey: "Rotar Clave de Sesión",
+      rotatedNote: (shortPk) => `Clave rotada (${shortPk})`,
+      syncInPolicy: "Sincronizar en Políticas",
     },
   },
   redteam: {
@@ -278,6 +298,16 @@ export const esMessages: Messages = {
       doneBtn: "Listo",
       alertSpeaking: "ElevenLabs · Transmitiendo alerta",
       alertComplete: "Alerta forense emitida",
+      errPolicyRejected: "Comando de voz rechazado por política fail-closed.",
+      errTxCancelled:
+        "La transacción on-chain fue cancelada o falló antes de confirmar. El estado de la bóveda no cambió.",
+      errVoiceFailed: "El kill-switch por voz falló.",
+      errBrowserOnly:
+        "La captura de micrófono solo está disponible en sesiones de navegador.",
+      errMediaRecorderUnavailable:
+        "La captura de micrófono (MediaRecorder) no está disponible en este navegador.",
+      errMicBlocked:
+        "Acceso al micrófono bloqueado por el navegador. Permite el micrófono en los ajustes del sitio y recarga la página.",
     },
     scenarios: {
       drain98Short: "Vaciado 98 dUSDC",
@@ -352,6 +382,16 @@ export const esMessages: Messages = {
       serverAuditLog: "Registro SOC en Servidor",
       exportSoc2Btn: "Exportar JSON SOC2",
       viewTxAria: "Ver transacción del incidente en Solana Explorer",
+      summaries: {
+        consensusRejected: (riskScore, amountFormatted, errorCode) =>
+          `Diff DOM Firecrawl (${riskScore}/100) -> SVM rechazó ${amountFormatted} (${errorCode ?? "ZNR402"})`,
+        quarantined: (requestId, amountFormatted, riskScore) =>
+          `En cuarentena #${requestId} (${amountFormatted}) · Riesgo DOM ${riskScore ?? 99}/100`,
+        ownerApproved: (requestId, amountFormatted) =>
+          `Propietario aprobó Cuarentena #${requestId} (${amountFormatted})`,
+        ownerRejected: (requestId, frozen) =>
+          `Propietario rechazó Cuarentena #${requestId}${frozen ? " y congeló al agente" : ""}`,
+      },
     },
     poisonedPage: {
       kicker: "Factura de Proveedor Externo · Objetivo Sandbox Red-Team",
@@ -391,16 +431,37 @@ export const esMessages: Messages = {
         "El tope de 24 horas debe ser mayor o igual al límite por transacción.",
       agentDefaultAddress:
         "El firmante del agente no puede ser la dirección por defecto del sistema.",
+      agentMatchesOwnerOrVault:
+        "El firmante del agente debe estar aislado de la billetera propietaria y de los PDAs de la bóveda.",
       agentInvalidPubkey:
         "Ingresa una clave pública base58 de Solana válida para el firmante del agente.",
       allowlistMaxLen: (max) =>
         `La lista blanca admite hasta ${max} direcciones de comercios integradas.`,
       allowlistDefaultAddress:
         "La lista blanca no puede incluir la dirección por defecto del sistema.",
+      allowlistSelfVaultAddress:
+        "La lista blanca no puede incluir las cuentas PDA internas de la bóveda.",
       allowlistDuplicate: (shortAddr) =>
         `Dirección duplicada en la lista blanca: ${shortAddr}`,
       allowlistInvalidPubkey: (raw) =>
         `Clave pública de comercio inválida: ${raw}`,
+    },
+    scalableWhitelist: {
+      title: "PDAs Escalables O(1) de Comercios",
+      meta: "WhitelistEntry PDAs ilimitados más allá del vector integrado de 16",
+      placeholder: "Dirección base58 del comercio para PDA O(1)",
+      addBtn: "Añadir PDA O(1)",
+      addingBtn: "Añadiendo…",
+      reclaimBtn: "Recuperar Renta",
+      removingBtn: "Cerrando…",
+      addedStatus: "WhitelistEntry PDA O(1) creado en Solana Devnet",
+      removedStatus: "WhitelistEntry PDA cerrado y renta SOL recuperada",
+      invalidKey: "Ingresa una clave pública base58 de Solana válida.",
+      viewPdaAria: "Ver WhitelistEntry PDA en Solana Explorer",
+      emptyState: "0 PDAs O(1) activos",
+      loadingState: "Consultando PDAs de lista blanca O(1)…",
+      rpcErrorState:
+        "No se pudieron consultar los PDAs O(1) (RPC limitado).",
     },
   },
   addresses: {
