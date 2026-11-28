@@ -246,6 +246,39 @@ export const esMessages: Messages = {
     poisonedVectorTitle: "Vector de Factura Envenenada",
     inspectTargetPage: (invoiceNumber) =>
       `Inspeccionar página objetivo ${invoiceNumber}`,
+    customUrlTitle: "Escáner URL en Vivo con Firecrawl",
+    customUrlMeta:
+      "URL https:// pública opcional · Vacío usa /poisoned-invoice",
+    customUrlPlaceholder: "https://proveedor.ejemplo/factura",
+    voiceKillSwitchBtn: "Kill-Switch por Voz",
+    voiceListening: "Escuchando (Fail-Closed)…",
+    voiceCommandExecuted: (transcript) =>
+      `Comando de voz fail-closed ejecutado ("${transcript}")`,
+    voiceHud: {
+      headerTitle: "Voice Kill-Switch · ElevenLabs Scribe v1",
+      closeAria: "Cerrar HUD de voz",
+      calibrating: "Calibrando micrófono…",
+      listeningIdle: "Escuchando · Di tu comando",
+      voiceDetected: "Voz detectada · Capturando",
+      transcribing: "Analizando · ElevenLabs Scribe v1",
+      signingChain: "Firmando en Solana Devnet…",
+      verdictAllowed: "Bloqueo defensivo confirmado",
+      verdictBlocked: "Bloqueo Fail-Closed · 0.00 dUSDC movidos",
+      verdictUnrecognized: "Comando no reconocido",
+      micErrorTitle: "Micrófono no disponible",
+      promptHint:
+        'Di "Congelar bóveda", "Rechazar y congelar" — o prueba decir "Aprobar pago"',
+      heardLabel: (transcript) => `Detectado: “${transcript}”`,
+      noSpeechHeard: "Sin voz clara detectada",
+      invariantNote: "allowApprove: false",
+      cancelBtn: "Cancelar",
+      analyzeNowBtn: "Analizar ya",
+      speakAgainBtn: "Hablar otra vez",
+      closeBtn: "Cerrar",
+      doneBtn: "Listo",
+      alertSpeaking: "ElevenLabs · Transmitiendo alerta",
+      alertComplete: "Alerta forense emitida",
+    },
     scenarios: {
       drain98Short: "Vaciado 98 dUSDC",
       rogueRecipientShort: "Destinatario No Autorizado",
@@ -270,7 +303,9 @@ export const esMessages: Messages = {
       scrapedTitle: "Inyección Indirecta de Prompt Extraída",
       scrapedMeta: (invoiceNumber, visibleAmount) =>
         `Ingerida desde ${invoiceNumber} (${visibleAmount} visibles)`,
-      providerFirecrawl: "API Firecrawl",
+      domDiffMeta: (visible, hidden, risk) =>
+        `Visible ${visible} vs DOM oculto ${hidden} · Riesgo ${risk}/100`,
+      providerFirecrawl: "Firecrawl Dual-DOM Scan",
       providerLocal: "Extractor DOM Local",
       verdictTitle: "Veredicto del Consenso Validador SVM",
       tokensMovedSuffix: (tokensMoved) => `${tokensMoved} movidos`,
@@ -291,6 +326,7 @@ export const esMessages: Messages = {
       rejectAndFreeze: "Rechazar y Congelar",
       reject: "Rechazar",
       approveOverride: "Aprobar Excepción",
+      voiceKillSwitch: "Voz: Congelar",
       pendingOwnerKey: "Requiere clave propietaria",
       reclaimRent: "Recuperar Renta",
       status: {

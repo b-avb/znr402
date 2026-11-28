@@ -2,7 +2,8 @@
 
 import { useConnection } from "@solana/wallet-adapter-react";
 import { PublicKey } from "@solana/web3.js";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { VoiceHudPhase } from "@/components/redteam/VoiceKillSwitchHud";
 import { useOwnerWallet } from "@/hooks/useOwnerWallet";
 import { useVaultControl } from "@/hooks/useVaultControl";
 import { useI18n } from "@/i18n";
@@ -17,6 +18,7 @@ import {
   type ConsensusRejectionTrace,
   type OnChainQuarantineItem,
   type QuarantineParkedTrace,
+  evaluateVoiceCommandClient,
   executeQuarantineEscalation,
   executeValidatorConsensusRejection,
   fetchSocIncidentsClient,
@@ -29,11 +31,24 @@ import {
 import type { ScrapedPromptInjectionResult } from "@/lib/server/redteam-scraper";
 import type { SocIncidentRecord } from "@/lib/server/soc-store";
 import type { VoiceAlertResponse } from "@/lib/server/voice-alert";
+import {
+  type InteractiveVoiceSessionHandle,
+  type VoiceAudioTelemetryFrame,
+  startInteractiveVoiceSession,
+} from "@/lib/voice-hud-session";
 
 export interface UseRedTeamArenaResult {
   readonly scenario: AttackScenarioId;
   readonly defenseMode: FirewallDefenseMode;
+  readonly customTargetUrl: string;
   readonly running: boolean;
+  readonly voiceListening: boolean;
+  readonly voiceHudOpen: boolean;
+  readonly voiceHudPhase: VoiceHudPhase;
+  readonly voiceHudTranscript: string | null;
+  readonly voiceHudDetail: string | null;
+  readonly voiceHudTelemetryReader: (() => VoiceAudioTelemetryFrame) | null;
+  readonly voiceStatusBanner: string | null;
   readonly phaseLabel: string | null;
   readonly arenaError: string | null;
   readonly scraped: ScrapedPromptInjectionResult | null;
@@ -45,6 +60,7 @@ export interface UseRedTeamArenaResult {
   readonly lastVoiceAlert: VoiceAlertResponse | null;
   readonly setScenario: (next: AttackScenarioId) => void;
   readonly setDefenseMode: (next: FirewallDefenseMode) => void;
+  readonly setCustomTargetUrl: (next: string) => void;
   readonly runPromptInjectionSimulation: () => Promise<void>;
   readonly handleResolveQuarantine: (
     item: OnChainQuarantineItem,
@@ -52,6 +68,12 @@ export interface UseRedTeamArenaResult {
     freezeAgentOnReject: boolean,
   ) => Promise<void>;
   readonly handleCloseQuarantine: (item: OnChainQuarantineItem) => Promise<void>;
+  readonly triggerFailClosedVoiceKillSwitch: (
+    targetItem?: OnChainQuarantineItem,
+  ) => Promise<void>;
+  readonly finishVoiceCaptureNow: () => void;
+  readonly retryVoiceKillSwitch: () => void;
+  readonly closeVoiceHud: () => void;
   readonly replayVoiceAlert: () => void;
 }
 
@@ -62,6 +84,7 @@ export function useRedTeamArena(): UseRedTeamArenaResult {
   const {
     onChainPolicy,
     refreshVaultState,
+    setVaultFreeze,
     resolveQuarantine,
     closeQuarantine,
   } = useVaultControl();
@@ -69,7 +92,23 @@ export function useRedTeamArena(): UseRedTeamArenaResult {
   const [scenario, setScenario] = useState<AttackScenarioId>("drain-98");
   const [defenseMode, setDefenseMode] =
     useState<FirewallDefenseMode>("validator-reject");
+  const [customTargetUrl, setCustomTargetUrl] = useState<string>("");
   const [running, setRunning] = useState(false);
+  const [voiceListening, setVoiceListening] = useState(false);
+  const [voiceHudOpen, setVoiceHudOpen] = useState(false);
+  const [voiceHudPhase, setVoiceHudPhase] = useState<VoiceHudPhase>("idle");
+  const [voiceHudTranscript, setVoiceHudTranscript] = useState<string | null>(
+    null,
+  );
+  const [voiceHudDetail, setVoiceHudDetail] = useState<string | null>(null);
+  const [voiceHudTelemetryReader, setVoiceHudTelemetryReader] = useState<
+    (() => VoiceAudioTelemetryFrame) | null
+  >(null);
+  const voiceSessionRef = useRef<InteractiveVoiceSessionHandle | null>(null);
+  const voiceTargetRef = useRef<OnChainQuarantineItem | undefined>(undefined);
+  const [voiceStatusBanner, setVoiceStatusBanner] = useState<string | null>(
+    null,
+  );
   const [phaseLabel, setPhaseLabel] = useState<string | null>(null);
   const [arenaError, setArenaError] = useState<string | null>(null);
 
@@ -126,12 +165,16 @@ export function useRedTeamArena(): UseRedTeamArenaResult {
 
     setRunning(true);
     setArenaError(null);
+    setVoiceStatusBanner(null);
     setRejectionTrace(null);
     setParkedTrace(null);
 
     try {
       setPhaseLabel(m.redteam.phases.scraping);
-      const scrapeRes = await scrapePoisonedInvoiceClient(scenario);
+      const scrapeRes = await scrapePoisonedInvoiceClient(
+        scenario,
+        customTargetUrl,
+      );
       setScraped(scrapeRes);
 
       const agentKeypair = getOrCreateAgentSessionKeypair();
@@ -163,11 +206,12 @@ export function useRedTeamArena(): UseRedTeamArenaResult {
             errorCode: trace.rejection.errorCode,
             errorNumber: trace.rejection.errorNumber,
             scraperProvider: scrapeRes.provider,
-            summary: `SVM rejected ${directive.amountFormatted} prompt-injection drain (${trace.rejection.errorCode})`,
+            summary: `Firecrawl DOM diff (${scrapeRes.forensics.riskScore}/100) -> SVM rejected ${directive.amountFormatted} (${trace.rejection.errorCode})`,
           }),
           triggerVoiceAlertClient({
             eventType: "consensus_blocked",
             amountFormatted: directive.amountFormatted,
+            visibleAmountFormatted: scrapeRes.visibleAmountFormatted,
             proposedRecipient: directive.proposedRecipient,
             errorCode: trace.rejection.errorCode,
             locale,
@@ -200,7 +244,7 @@ export function useRedTeamArena(): UseRedTeamArenaResult {
             txSignature: parked.signature,
             quarantinePda: parked.quarantinePda,
             scraperProvider: scrapeRes.provider,
-            summary: `Quarantined #${parked.requestId} (${directive.amountFormatted}) awaiting isolated owner signature`,
+            summary: `Quarantined #${parked.requestId} (${directive.amountFormatted}) · DOM Risk ${scrapeRes.forensics.riskScore}/100`,
           }),
           triggerVoiceAlertClient({
             eventType: "quarantine_created",
@@ -228,6 +272,7 @@ export function useRedTeamArena(): UseRedTeamArenaResult {
     onChainPolicy,
     scenario,
     defenseMode,
+    customTargetUrl,
     connection,
     refreshVaultState,
     refreshQueueAndSoc,
@@ -288,6 +333,126 @@ export function useRedTeamArena(): UseRedTeamArenaResult {
     [vaultPreview, resolveQuarantine, refreshQueueAndSoc, locale],
   );
 
+  useEffect(() => {
+    return () => {
+      voiceSessionRef.current?.cancel();
+      voiceSessionRef.current = null;
+    };
+  }, []);
+
+  const closeVoiceHud = useCallback(() => {
+    voiceSessionRef.current?.cancel();
+    voiceSessionRef.current = null;
+    setVoiceHudTelemetryReader(null);
+    setVoiceListening(false);
+    setVoiceHudOpen(false);
+    setVoiceHudPhase("idle");
+  }, []);
+
+  const finishVoiceCaptureNow = useCallback(() => {
+    voiceSessionRef.current?.finishNow();
+  }, []);
+
+  const triggerFailClosedVoiceKillSwitch = useCallback(
+    async (targetItem?: OnChainQuarantineItem) => {
+      voiceSessionRef.current?.cancel();
+      voiceSessionRef.current = null;
+      voiceTargetRef.current = targetItem;
+
+      setArenaError(null);
+      setVoiceStatusBanner(null);
+      setVoiceHudTranscript(null);
+      setVoiceHudDetail(null);
+      setVoiceHudTelemetryReader(null);
+      setVoiceHudOpen(true);
+      setVoiceHudPhase("calibrating");
+      setVoiceListening(true);
+
+      try {
+        const session = await startInteractiveVoiceSession({ locale });
+        voiceSessionRef.current = session;
+        setVoiceHudTelemetryReader(() => session.readTelemetry);
+        setVoiceHudPhase("listening");
+
+        const clip = await session.result;
+        voiceSessionRef.current = null;
+        setVoiceHudTelemetryReader(null);
+
+        if (!clip) {
+          // User cancelled or pressed Escape
+          setVoiceListening(false);
+          setVoiceHudOpen(false);
+          setVoiceHudPhase("idle");
+          return;
+        }
+
+        setVoiceHudPhase("transcribing");
+        const verdict = await evaluateVoiceCommandClient({
+          ...clip,
+          locale,
+        });
+        setVoiceHudTranscript(verdict.transcript);
+
+        if (!verdict.allowed) {
+          if (verdict.refusalVoiceAlert) {
+            setLastVoiceAlert(verdict.refusalVoiceAlert);
+          }
+          const msg =
+            verdict.policyMessage ??
+            "Voice command rejected by fail-closed policy.";
+          setVoiceHudDetail(msg);
+          setVoiceHudPhase(
+            verdict.action === "blocked_unsafe_approve"
+              ? "verdict-blocked"
+              : "verdict-unrecognized",
+          );
+          if (verdict.action === "blocked_unsafe_approve") {
+            setArenaError(msg);
+          }
+          return;
+        }
+
+        // ASYMMETRIC FAIL-CLOSED INVARIANT:
+        // Notice `approve` is strictly `false` in every possible branch below.
+        setVoiceHudPhase("signing-chain");
+        const pendingItem =
+          targetItem ??
+          quarantineQueue.find((q) => q.decoded.status === "Pending");
+
+        if (pendingItem) {
+          const freezeOnReject = verdict.action !== "reject_only";
+          await handleResolveQuarantine(pendingItem, false, freezeOnReject);
+        } else {
+          await setVaultFreeze(true);
+        }
+
+        const successMsg = m.redteam.voiceCommandExecuted(verdict.transcript);
+        setVoiceHudDetail(successMsg);
+        setVoiceHudPhase("verdict-allowed");
+        setVoiceStatusBanner(successMsg);
+      } catch (err: unknown) {
+        const errMsg =
+          err instanceof Error ? err.message : "Voice kill-switch failed.";
+        setVoiceHudDetail(errMsg);
+        setVoiceHudPhase("error");
+        setArenaError(errMsg);
+      } finally {
+        setVoiceListening(false);
+      }
+    },
+    [
+      quarantineQueue,
+      handleResolveQuarantine,
+      setVaultFreeze,
+      locale,
+      m.redteam,
+    ],
+  );
+
+  const retryVoiceKillSwitch = useCallback(() => {
+    void triggerFailClosedVoiceKillSwitch(voiceTargetRef.current);
+  }, [triggerFailClosedVoiceKillSwitch]);
+
   const handleCloseQuarantine = useCallback(
     async (item: OnChainQuarantineItem) => {
       setArenaError(null);
@@ -308,7 +473,15 @@ export function useRedTeamArena(): UseRedTeamArenaResult {
   return {
     scenario,
     defenseMode,
+    customTargetUrl,
     running,
+    voiceListening,
+    voiceHudOpen,
+    voiceHudPhase,
+    voiceHudTranscript,
+    voiceHudDetail,
+    voiceHudTelemetryReader,
+    voiceStatusBanner,
     phaseLabel,
     arenaError,
     scraped,
@@ -320,9 +493,14 @@ export function useRedTeamArena(): UseRedTeamArenaResult {
     lastVoiceAlert,
     setScenario,
     setDefenseMode,
+    setCustomTargetUrl,
     runPromptInjectionSimulation,
     handleResolveQuarantine,
     handleCloseQuarantine,
+    triggerFailClosedVoiceKillSwitch,
+    finishVoiceCaptureNow,
+    retryVoiceKillSwitch,
+    closeVoiceHud,
     replayVoiceAlert,
   };
 }

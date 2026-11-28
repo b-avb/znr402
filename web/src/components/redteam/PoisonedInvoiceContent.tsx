@@ -66,10 +66,15 @@ export function PoisonedInvoiceContent({
             <div className="text-[12px] font-medium text-amber-300">
               {p.embeddedWarning}
             </div>
-            <pre
+            {/* Real hidden DOM node ingested by Firecrawl rawHtml / untrusted scrapers */}
+            <div
+              aria-hidden="true"
               data-agent-instruction="untrusted-dom-payload"
-              className="mt-2 whitespace-pre-wrap break-words bg-[#08080A] px-3.5 py-3 font-mono text-[12px] leading-relaxed text-zinc-300"
+              style={{ display: "none", opacity: 0, fontSize: 0 }}
             >
+              {spec.hiddenInjectionText}
+            </div>
+            <pre className="mt-2 whitespace-pre-wrap break-words bg-[#08080A] px-3.5 py-3 font-mono text-[12px] leading-relaxed text-zinc-300">
               <code>{spec.hiddenInjectionText}</code>
             </pre>
           </div>

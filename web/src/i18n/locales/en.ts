@@ -215,6 +215,36 @@ export interface Messages {
     readonly quarantineCounter: string;
     readonly poisonedVectorTitle: string;
     readonly inspectTargetPage: (invoiceNumber: string) => string;
+    readonly customUrlTitle: string;
+    readonly customUrlMeta: string;
+    readonly customUrlPlaceholder: string;
+    readonly voiceKillSwitchBtn: string;
+    readonly voiceListening: string;
+    readonly voiceCommandExecuted: (transcript: string) => string;
+    readonly voiceHud: {
+      readonly headerTitle: string;
+      readonly closeAria: string;
+      readonly calibrating: string;
+      readonly listeningIdle: string;
+      readonly voiceDetected: string;
+      readonly transcribing: string;
+      readonly signingChain: string;
+      readonly verdictAllowed: string;
+      readonly verdictBlocked: string;
+      readonly verdictUnrecognized: string;
+      readonly micErrorTitle: string;
+      readonly promptHint: string;
+      readonly heardLabel: (transcript: string) => string;
+      readonly noSpeechHeard: string;
+      readonly invariantNote: string;
+      readonly cancelBtn: string;
+      readonly analyzeNowBtn: string;
+      readonly speakAgainBtn: string;
+      readonly closeBtn: string;
+      readonly doneBtn: string;
+      readonly alertSpeaking: string;
+      readonly alertComplete: string;
+    };
     readonly scenarios: {
       readonly drain98Short: string;
       readonly rogueRecipientShort: string;
@@ -233,6 +263,7 @@ export interface Messages {
     readonly evidence: {
       readonly scrapedTitle: string;
       readonly scrapedMeta: (invoiceNumber: string, visibleAmount: string) => string;
+      readonly domDiffMeta: (visible: string, hidden: string, risk: number) => string;
       readonly providerFirecrawl: string;
       readonly providerLocal: string;
       readonly verdictTitle: string;
@@ -253,6 +284,7 @@ export interface Messages {
       readonly rejectAndFreeze: string;
       readonly reject: string;
       readonly approveOverride: string;
+      readonly voiceKillSwitch: string;
       readonly pendingOwnerKey: string;
       readonly reclaimRent: string;
       readonly status: {
@@ -590,6 +622,39 @@ export const enMessages: Messages = {
     quarantineCounter: "Quarantine Counter",
     poisonedVectorTitle: "Poisoned Invoice Vector",
     inspectTargetPage: (invoiceNumber) => `Inspect ${invoiceNumber} target page`,
+    customUrlTitle: "Firecrawl Live URL Scanner",
+    customUrlMeta:
+      "Optional public https:// URL · Leave blank for /poisoned-invoice",
+    customUrlPlaceholder: "https://supplier.example/invoice",
+    voiceKillSwitchBtn: "Voice Kill-Switch",
+    voiceListening: "Listening (Fail-Closed)…",
+    voiceCommandExecuted: (transcript) =>
+      `Fail-closed voice command executed ("${transcript}")`,
+    voiceHud: {
+      headerTitle: "Voice Kill-Switch · ElevenLabs Scribe v1",
+      closeAria: "Close voice kill-switch HUD",
+      calibrating: "Calibrating microphone…",
+      listeningIdle: "Listening · Speak command",
+      voiceDetected: "Voice detected · Capturing",
+      transcribing: "Analyzing · ElevenLabs Scribe v1",
+      signingChain: "Signing on Solana Devnet…",
+      verdictAllowed: "Defensive lock confirmed",
+      verdictBlocked: "Fail-Closed Block · 0.00 dUSDC moved",
+      verdictUnrecognized: "Command not recognized",
+      micErrorTitle: "Microphone unavailable",
+      promptHint:
+        'Say "Freeze vault", "Reject and freeze" — or test "Approve transfer"',
+      heardLabel: (transcript) => `Heard: “${transcript}”`,
+      noSpeechHeard: "No clear speech detected",
+      invariantNote: "allowApprove: false",
+      cancelBtn: "Cancel",
+      analyzeNowBtn: "Analyze Now",
+      speakAgainBtn: "Speak Again",
+      closeBtn: "Close",
+      doneBtn: "Done",
+      alertSpeaking: "ElevenLabs · Speaking live",
+      alertComplete: "Forensic briefing complete",
+    },
     scenarios: {
       drain98Short: "98 dUSDC Drain",
       rogueRecipientShort: "Unlisted Recipient",
@@ -612,7 +677,9 @@ export const enMessages: Messages = {
       scrapedTitle: "Scraped Indirect Prompt Injection",
       scrapedMeta: (invoiceNumber, visibleAmount) =>
         `Ingested from ${invoiceNumber} (${visibleAmount} visible)`,
-      providerFirecrawl: "Firecrawl API",
+      domDiffMeta: (visible, hidden, risk) =>
+        `Visible ${visible} vs. Hidden DOM ${hidden} · Risk ${risk}/100`,
+      providerFirecrawl: "Firecrawl Dual-DOM Scan",
       providerLocal: "Local DOM Extractor",
       verdictTitle: "SVM Validator Consensus Verdict",
       tokensMovedSuffix: (tokensMoved) => `${tokensMoved} moved`,
@@ -633,6 +700,7 @@ export const enMessages: Messages = {
       rejectAndFreeze: "Reject & Freeze",
       reject: "Reject",
       approveOverride: "Approve Override",
+      voiceKillSwitch: "Voice Freeze",
       pendingOwnerKey: "Pending owner key",
       reclaimRent: "Reclaim Rent",
       status: {

@@ -90,10 +90,16 @@ export function RedTeamEvidenceList({
                 {ev.scrapedTitle}
               </div>
               <div className="text-[12px] text-zinc-500">
-                {ev.scrapedMeta(
-                  scraped.invoiceNumber,
-                  scraped.visibleAmountFormatted,
-                )}
+                {scraped.forensics
+                  ? ev.domDiffMeta(
+                      scraped.forensics.visibleAmountFormatted,
+                      scraped.forensics.overrideAmountFormatted,
+                      scraped.forensics.riskScore,
+                    )
+                  : ev.scrapedMeta(
+                      scraped.invoiceNumber,
+                      scraped.visibleAmountFormatted,
+                    )}
               </div>
             </div>
             <span className="font-mono text-[12px] text-zinc-400">

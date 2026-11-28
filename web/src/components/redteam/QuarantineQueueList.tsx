@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight, Mic } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { CopyButton } from "@/components/ui/CopyButton";
 import { PUBLIC_APP_CONFIG } from "@/config/env";
@@ -16,11 +16,13 @@ export interface QuarantineQueueListProps {
   readonly items: readonly OnChainQuarantineItem[];
   readonly canSignOwner: boolean;
   readonly busy: boolean;
+  readonly voiceListening?: boolean;
   readonly onResolve: (
     item: OnChainQuarantineItem,
     approve: boolean,
     freezeAgentOnReject: boolean,
   ) => void;
+  readonly onVoiceKillSwitch?: (item: OnChainQuarantineItem) => void;
   readonly onClose: (item: OnChainQuarantineItem) => void;
 }
 
@@ -28,7 +30,9 @@ export function QuarantineQueueList({
   items,
   canSignOwner,
   busy,
+  voiceListening = false,
   onResolve,
+  onVoiceKillSwitch,
   onClose,
 }: QuarantineQueueListProps) {
   const { m } = useI18n();
@@ -107,7 +111,7 @@ export function QuarantineQueueList({
                       <Button
                         variant="primary"
                         size="sm"
-                        disabled={busy}
+                        disabled={busy || voiceListening}
                         onClick={() => onResolve(item, false, true)}
                       >
                         {q.rejectAndFreeze}
@@ -115,15 +119,29 @@ export function QuarantineQueueList({
                       <Button
                         variant="secondary"
                         size="sm"
-                        disabled={busy}
+                        disabled={busy || voiceListening}
                         onClick={() => onResolve(item, false, false)}
                       >
                         {q.reject}
                       </Button>
+                      {onVoiceKillSwitch ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          loading={voiceListening}
+                          disabled={busy || voiceListening}
+                          leftIcon={<Mic className="h-3.5 w-3.5" />}
+                          onClick={() => onVoiceKillSwitch(item)}
+                        >
+                          {voiceListening
+                            ? m.redteam.voiceListening
+                            : q.voiceKillSwitch}
+                        </Button>
+                      ) : null}
                       <Button
                         variant="ghost"
                         size="sm"
-                        disabled={busy}
+                        disabled={busy || voiceListening}
                         onClick={() => onResolve(item, true, false)}
                       >
                         {q.approveOverride}

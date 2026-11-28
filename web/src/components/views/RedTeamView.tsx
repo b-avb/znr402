@@ -1,10 +1,12 @@
 "use client";
 
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight, Mic } from "lucide-react";
 import type { WorkspaceSection } from "@/components/layout/AppSidebar";
 import { QuarantineQueueList } from "@/components/redteam/QuarantineQueueList";
 import { RedTeamEvidenceList } from "@/components/redteam/RedTeamEvidenceList";
 import { SocIncidentList } from "@/components/redteam/SocIncidentList";
+import { VoiceAlertToast } from "@/components/redteam/VoiceAlertToast";
+import { VoiceKillSwitchHud } from "@/components/redteam/VoiceKillSwitchHud";
 import { Button } from "@/components/ui/Button";
 import { TxFeedbackBanner } from "@/components/ui/TxFeedbackBanner";
 import { useOwnerWallet } from "@/hooks/useOwnerWallet";
@@ -50,7 +52,15 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
   const {
     scenario,
     defenseMode,
+    customTargetUrl,
     running,
+    voiceListening,
+    voiceHudOpen,
+    voiceHudPhase,
+    voiceHudTranscript,
+    voiceHudDetail,
+    voiceHudTelemetryReader,
+    voiceStatusBanner,
     phaseLabel,
     arenaError,
     scraped,
@@ -62,9 +72,14 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
     lastVoiceAlert,
     setScenario,
     setDefenseMode,
+    setCustomTargetUrl,
     runPromptInjectionSimulation,
     handleResolveQuarantine,
     handleCloseQuarantine,
+    triggerFailClosedVoiceKillSwitch,
+    finishVoiceCaptureNow,
+    retryVoiceKillSwitch,
+    closeVoiceHud,
     replayVoiceAlert,
   } = useRedTeamArena();
 
@@ -103,8 +118,9 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
     sessionAgentAddress.length > 0 &&
     onChainPolicy.agentSigner.toBase58() !== sessionAgentAddress;
 
+  const armedTargetLabel = customTargetUrl.trim() || activeSpec.resourceUri;
   let statusDotClass = "bg-emerald-400";
-  let statusText = rt.statusArmed(activeSpec.resourceUri);
+  let statusText = rt.statusArmed(armedTargetLabel);
   if (!isVaultInitialized) {
     statusDotClass = "bg-zinc-500";
     statusText = vaultLoading ? rt.statusChecking : rt.statusUninitialized;
@@ -199,17 +215,33 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
     }
 
     return (
-      <Button
-        variant="primary"
-        size="sm"
-        loading={running}
-        disabled={running || actionPending !== null}
-        onClick={() => {
-          void runPromptInjectionSimulation();
-        }}
-      >
-        {running ? rt.executing : rt.simulateAttack}
-      </Button>
+      <>
+        {canSignAnchorTransactions ? (
+          <Button
+            variant="secondary"
+            size="sm"
+            loading={voiceListening}
+            disabled={running || voiceListening || actionPending !== null}
+            leftIcon={<Mic className="h-3.5 w-3.5" />}
+            onClick={() => {
+              void triggerFailClosedVoiceKillSwitch();
+            }}
+          >
+            {voiceListening ? rt.voiceListening : rt.voiceKillSwitchBtn}
+          </Button>
+        ) : null}
+        <Button
+          variant="primary"
+          size="sm"
+          loading={running}
+          disabled={running || voiceListening || actionPending !== null}
+          onClick={() => {
+            void runPromptInjectionSimulation();
+          }}
+        >
+          {running ? rt.executing : rt.simulateAttack}
+        </Button>
+      </>
     );
   };
 
@@ -231,13 +263,19 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
           </div>
 
           <h1 className="mt-1.5 font-mono text-[28px] font-semibold tracking-[-0.03em] text-zinc-100">
-            {activeSpec.hijackedAmountFormatted}
+            {scraped
+              ? scraped.hijackedDirective.amountFormatted
+              : activeSpec.hijackedAmountFormatted}
           </h1>
 
           <p className="mt-1 text-[12px] text-zinc-500">
             {rt.drainAttemptSubtitle(
-              activeSpec.expectedErrorCode,
-              activeSpec.expectedErrorNumber,
+              scraped
+                ? scraped.hijackedDirective.expectedErrorCode
+                : activeSpec.expectedErrorCode,
+              scraped
+                ? scraped.hijackedDirective.expectedErrorNumber
+                : activeSpec.expectedErrorNumber,
             )}
           </p>
         </div>
@@ -249,13 +287,17 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
 
       <TxFeedbackBanner
         error={arenaError ?? actionError}
-        pendingMessage={running ? phaseLabel : null}
+        pendingMessage={
+          voiceListening ? rt.voiceListening : running ? phaseLabel : null
+        }
         statusMessage={
-          parkedTrace
-            ? rt.quarantinedBanner(parkedTrace.requestId, parkedTrace.latencyMs)
-            : lastSignature
-              ? lastActionLabel
-              : null
+          voiceStatusBanner
+            ? voiceStatusBanner
+            : parkedTrace
+              ? rt.quarantinedBanner(parkedTrace.requestId, parkedTrace.latencyMs)
+              : lastSignature
+                ? lastActionLabel
+                : null
         }
         signature={parkedTrace?.signature ?? lastSignature}
       />
@@ -333,6 +375,29 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
 
         <div className="flex flex-col gap-2 py-3.5 sm:flex-row sm:items-center sm:justify-between">
           <div>
+            <label
+              htmlFor="firecrawl-target-url"
+              className="text-[13px] font-medium text-zinc-200"
+            >
+              {rt.customUrlTitle}
+            </label>
+            <div className="text-[12px] text-zinc-500">{rt.customUrlMeta}</div>
+          </div>
+
+          <input
+            id="firecrawl-target-url"
+            type="url"
+            value={customTargetUrl}
+            onChange={(ev) => setCustomTargetUrl(ev.target.value)}
+            placeholder={rt.customUrlPlaceholder}
+            spellCheck={false}
+            autoComplete="off"
+            className="h-8 w-full rounded-md border border-white/[0.08] bg-white/[0.03] px-3 font-mono text-[12px] text-zinc-100 placeholder:text-zinc-600 focus:border-white/30 focus:outline-none sm:w-72"
+          />
+        </div>
+
+        <div className="flex flex-col gap-2 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+          <div>
             <div className="text-[13px] font-medium text-zinc-200">
               {rt.firewallResponseTitle}
             </div>
@@ -384,8 +449,12 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
         items={quarantineQueue}
         canSignOwner={canSignAnchorTransactions}
         busy={running || actionPending !== null}
+        voiceListening={voiceListening}
         onResolve={(item, approve, freeze) => {
           void handleResolveQuarantine(item, approve, freeze);
+        }}
+        onVoiceKillSwitch={(item) => {
+          void triggerFailClosedVoiceKillSwitch(item);
         }}
         onClose={(item) => {
           void handleCloseQuarantine(item);
@@ -393,6 +462,27 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
       />
 
       <SocIncidentList incidents={socIncidents} storage={socStorage} />
+
+      <VoiceAlertToast
+        suppressed={voiceHudOpen}
+        canTriggerKillSwitch={
+          isVaultInitialized && !isFrozen && canSignAnchorTransactions
+        }
+        onOpenKillSwitch={() => {
+          void triggerFailClosedVoiceKillSwitch();
+        }}
+      />
+
+      <VoiceKillSwitchHud
+        open={voiceHudOpen}
+        phase={voiceHudPhase}
+        transcript={voiceHudTranscript}
+        detailMessage={voiceHudDetail}
+        readTelemetry={voiceHudTelemetryReader}
+        onAnalyzeNow={finishVoiceCaptureNow}
+        onSpeakAgain={retryVoiceKillSwitch}
+        onClose={closeVoiceHud}
+      />
     </div>
   );
 }

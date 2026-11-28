@@ -26,6 +26,7 @@ import {
   deriveReceiptPdaBrowser,
 } from "@/lib/vault-codec";
 import { requestBootstrapSol } from "@/lib/vault-service";
+import { playMonitoredVoiceAlert } from "@/lib/voice-playback-monitor";
 import { hexToBytes32 } from "@/lib/x402-browser";
 import type { VaultPreviewAddresses } from "@/types/wallet";
 
@@ -58,11 +59,16 @@ export interface QuarantineParkedTrace {
 
 export async function scrapePoisonedInvoiceClient(
   scenario: AttackScenarioId,
+  targetUrl?: string,
 ): Promise<ScrapedPromptInjectionResult> {
+  const trimmedUrl = targetUrl?.trim();
   const response = await fetch("/api/redteam/scrape", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ scenario }),
+    body: JSON.stringify({
+      scenario,
+      ...(trimmedUrl ? { targetUrl: trimmedUrl } : {}),
+    }),
   });
   const payload = (await response.json()) as
     | ScrapedPromptInjectionResult
@@ -389,9 +395,14 @@ export async function fetchSocIncidentsClient(
 }
 
 export async function triggerVoiceAlertClient(input: {
-  eventType: "consensus_blocked" | "quarantine_created" | "quarantine_rejected";
+  eventType:
+    | "consensus_blocked"
+    | "quarantine_created"
+    | "quarantine_rejected"
+    | "voice_policy_blocked";
   amountFormatted: string;
   proposedRecipient: string;
+  visibleAmountFormatted?: string;
   errorCode?: string;
   locale?: "en" | "es" | "pt";
 }): Promise<VoiceAlertResponse | null> {
@@ -403,6 +414,7 @@ export async function triggerVoiceAlertClient(input: {
         eventType: input.eventType,
         amountFormatted: input.amountFormatted,
         recipientShort: shortenAddress(input.proposedRecipient, 4),
+        visibleAmountFormatted: input.visibleAmountFormatted,
         errorCode: input.errorCode,
         locale: input.locale,
       }),
@@ -418,33 +430,186 @@ export async function triggerVoiceAlertClient(input: {
   }
 }
 
+export interface ClientVoiceCommandOutcome {
+  readonly ok: true;
+  readonly allowed: boolean;
+  readonly allowApprove: false;
+  readonly action:
+    | "reject_and_freeze"
+    | "reject_only"
+    | "freeze_vault"
+    | "blocked_unsafe_approve"
+    | "unrecognized";
+  readonly transcript: string;
+  readonly provider: "elevenlabs-scribe" | "browser-speech-recognition";
+  readonly policyMessage?: string;
+  readonly refusalVoiceAlert?: VoiceAlertResponse | null;
+}
+
+export async function evaluateVoiceCommandClient(input: {
+  audioBase64?: string;
+  mimeType?: string;
+  transcriptFallback?: string;
+  locale?: "en" | "es" | "pt";
+}): Promise<ClientVoiceCommandOutcome> {
+  const res = await fetch("/api/alerts/voice-command", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  const data = (await res.json()) as
+    | ClientVoiceCommandOutcome
+    | { ok: false; error?: string };
+  if (!res.ok || !data.ok) {
+    throw new Error(
+      "error" in data && data.error
+        ? data.error
+        : `Voice command evaluation failed (${res.status}).`,
+    );
+  }
+  if (!data.allowed && data.refusalVoiceAlert) {
+    playVoicePayloadInBrowser(data.refusalVoiceAlert, input.locale);
+  }
+  return data;
+}
+
+export async function recordShortVoiceClip(
+  durationMs = 2800,
+  locale: "en" | "es" | "pt" = "en",
+): Promise<{
+  readonly audioBase64?: string;
+  readonly mimeType?: string;
+  readonly transcriptFallback?: string;
+}> {
+  if (typeof window === "undefined" || typeof navigator === "undefined") {
+    throw new Error("Microphone capture is only available in browser sessions.");
+  }
+
+  let recognitionTranscript = "";
+  type BrowserSpeechRecognitionCtor = new () => {
+    lang: string;
+    interimResults: boolean;
+    maxAlternatives: number;
+    onresult: ((ev: { results?: ArrayLike<ArrayLike<{ transcript?: string }>> }) => void) | null;
+    onerror: (() => void) | null;
+    start: () => void;
+    stop: () => void;
+  };
+
+  const winAny = window as unknown as {
+    SpeechRecognition?: BrowserSpeechRecognitionCtor;
+    webkitSpeechRecognition?: BrowserSpeechRecognitionCtor;
+  };
+  const RecCtor = winAny.SpeechRecognition ?? winAny.webkitSpeechRecognition;
+  const startSpeechRecognition = () => {
+    if (!RecCtor) {
+      return null;
+    }
+    try {
+      const instance = new RecCtor();
+      instance.lang =
+        locale === "es" ? "es-ES" : locale === "pt" ? "pt-BR" : "en-US";
+      instance.interimResults = true;
+      instance.maxAlternatives = 1;
+      instance.onresult = (ev) => {
+        const first = ev.results?.[0]?.[0]?.transcript;
+        if (first) {
+          recognitionTranscript = first;
+        }
+      };
+      instance.onerror = () => {};
+      instance.start();
+      return instance;
+    } catch {
+      return null;
+    }
+  };
+
+  if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+    const recInstance = startSpeechRecognition();
+    await new Promise((r) => setTimeout(r, durationMs));
+    try {
+      recInstance?.stop();
+    } catch {
+      // Ignore
+    }
+    if (!recognitionTranscript) {
+      throw new Error("Microphone permission or MediaRecorder is unavailable in this browser.");
+    }
+    return { transcriptFallback: recognitionTranscript };
+  }
+
+  let stream: MediaStream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (err: unknown) {
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    const errName = err instanceof DOMException ? err.name : "";
+    if (
+      errName === "NotAllowedError" ||
+      errName === "SecurityError" ||
+      /permission\s*denied|not\s*allowed/i.test(rawMsg)
+    ) {
+      throw new Error(
+        "Microphone access blocked by browser. Allow Microphone in the URL bar site settings and reload the page.",
+      );
+    }
+    throw err instanceof Error ? err : new Error(rawMsg);
+  }
+
+  // Start timer and optional Web Speech fallback AFTER mic permission succeeds
+  // so prompt latency never eats into the recording window.
+  const recInstance = startSpeechRecognition();
+  try {
+    const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+      ? "audio/webm;codecs=opus"
+      : "audio/webm";
+    const recorder = new MediaRecorder(stream, { mimeType });
+    const chunks: BlobPart[] = [];
+    recorder.ondataavailable = (ev) => {
+      if (ev.data.size > 0) {
+        chunks.push(ev.data);
+      }
+    };
+
+    const stopped = new Promise<void>((resolve) => {
+      recorder.onstop = () => resolve();
+    });
+    recorder.start();
+    await new Promise((r) => setTimeout(r, durationMs));
+    if (recorder.state !== "inactive") {
+      recorder.stop();
+    }
+    await stopped;
+    try {
+      recInstance?.stop();
+    } catch {
+      // Ignore
+    }
+
+    const blob = new Blob(chunks, { type: mimeType });
+    const arrayBuf = await blob.arrayBuffer();
+    const bytes = new Uint8Array(arrayBuf);
+    let binary = "";
+    for (let i = 0; i < bytes.byteLength; i++) {
+      binary += String.fromCharCode(bytes[i]!);
+    }
+    const audioBase64 = btoa(binary);
+    return {
+      audioBase64,
+      mimeType,
+      ...(recognitionTranscript ? { transcriptFallback: recognitionTranscript } : {}),
+    };
+  } finally {
+    for (const track of stream.getTracks()) {
+      track.stop();
+    }
+  }
+}
+
 export function playVoicePayloadInBrowser(
   payload: VoiceAlertResponse,
   overrideLocale?: "en" | "es" | "pt",
 ): void {
-  if (typeof window === "undefined") {
-    return;
-  }
-  try {
-    if (payload.audioDataUri && typeof Audio !== "undefined") {
-      const audio = new Audio(payload.audioDataUri);
-      void audio.play().catch(() => {});
-      return;
-    }
-    if ("speechSynthesis" in window && typeof SpeechSynthesisUtterance !== "undefined") {
-      window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(payload.spokenText);
-      const effectiveLocale = overrideLocale ?? payload.locale ?? "en";
-      utterance.lang =
-        effectiveLocale === "es"
-          ? "es-ES"
-          : effectiveLocale === "pt"
-            ? "pt-BR"
-            : "en-US";
-      utterance.rate = 1.03;
-      window.speechSynthesis.speak(utterance);
-    }
-  } catch {
-    // Non-fatal in headless or muted browsers.
-  }
+  playMonitoredVoiceAlert(payload, overrideLocale);
 }
