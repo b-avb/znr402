@@ -16,6 +16,21 @@ export const dynamic = "force-dynamic";
 const socRateBuckets = new Map<string, number[]>();
 
 export async function GET(request: Request) {
+  const clientIp = getClientIp(request);
+  const limit = checkSlidingRateLimit(
+    socRateBuckets,
+    `get:${clientIp}`,
+    60,
+    60_000,
+  );
+  if (!limit.allowed) {
+    return noStoreJson(
+      { ok: false, error: "Rate limit exceeded for SOC incident queries." },
+      429,
+      { "Retry-After": String(limit.retryAfterSec) },
+    );
+  }
+
   const url = new URL(request.url);
   const rawVaultPolicy = url.searchParams.get("vaultPolicy")?.trim();
   if (rawVaultPolicy) {

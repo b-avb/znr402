@@ -2,7 +2,7 @@ import type { Messages } from "./en";
 
 export const ptMessages: Messages = {
   meta: {
-    title: "Aegis402 — Firewall On-Chain para Agentes de IA Autônomos",
+    title: "ZNR402 — Firewall On-Chain para Agentes de IA Autônomos",
     description:
       "Cofres PDA sem chave privada na Solana e limites de pagamento HTTP 402 que bloqueiam drenagens por injeção de prompt no consenso.",
   },
@@ -210,11 +210,11 @@ export const ptMessages: Messages = {
     mcp: {
       title: "Integrar via MCP / SDK",
       subtitle:
-        "Claude Desktop, servidor stdio no Cursor e SDK TypeScript @aegis402/mcp",
+        "Claude Desktop, servidor stdio no Cursor e SDK TypeScript @znr402/mcp",
       configHeading: "Configuração MCP para Claude / Cursor",
       copyJson: "Copiar JSON",
       copyJsonAria: "Copiar configuração JSON do MCP",
-      sdkHeading: "SDK TypeScript (@aegis402/mcp)",
+      sdkHeading: "SDK TypeScript (@znr402/mcp)",
       copySdk: "Copiar SDK",
       copySdkAria: "Copiar trecho do SDK TypeScript",
     },
@@ -265,7 +265,7 @@ export const ptMessages: Messages = {
       verdictAllowed: "Bloqueio defensivo confirmado",
       verdictBlocked: "Bloqueio Fail-Closed · 0.00 dUSDC movidos",
       verdictUnrecognized: "Comando não reconhecido",
-      micErrorTitle: "Microfone indisponível",
+      micErrorTitle: "Ação de voz abortada",
       promptHint:
         'Diga "Congelar cofre", "Rejeitar e congelar" — ou teste "Aprovar pagamento"',
       heardLabel: (transcript) => `Ouvido: “${transcript}”`,
@@ -418,7 +418,7 @@ export const ptMessages: Messages = {
     tokenVaultMeta: "Conta USDC Devnet não custodial",
     dusdcMintLabel: "Mint USDC Devnet (dUSDC)",
     dusdcMintMeta: "Token SPL de teste com 6 decimais",
-    programLabel: "Programa Aegis402",
+    programLabel: "Programa ZNR402",
     programMeta: "Firewall Rust verificado na Solana Devnet",
   },
   security: {
@@ -432,12 +432,12 @@ export const ptMessages: Messages = {
         outcome: "100% drenada",
       },
       rogueTransfer: {
-        title: "Aegis402 · Transferência Maliciosa",
+        title: "ZNR402 · Transferência Maliciosa",
         steps: ["Página envenenada", "Runtime do agente", "PDA Rust na Solana"],
         outcome: "Bloqueada (0 movidos)",
       },
       validInvoice: {
-        title: "Aegis402 · Fatura x402 Válida",
+        title: "ZNR402 · Fatura x402 Válida",
         steps: ["Desafio HTTP 402", "Runtime do agente", "PDA Rust na Solana"],
         outcome: "Liquidada (~400ms)",
       },
@@ -462,9 +462,9 @@ export const ptMessages: Messages = {
     6004: "Signatário de agente não autorizado.",
     6005: "Somente a carteira proprietária pode autorizar esta instrução.",
     6006: "O valor deve ser maior que zero.",
-    6007: "Bloqueado pelo Aegis402: o valor excede o limite por transação.",
-    6008: "Bloqueado pelo Aegis402: o destinatário não está na lista de permissões.",
-    6009: "Bloqueado pelo Aegis402: a transferência excede o limite móvel de 24 horas.",
+    6007: "Bloqueado pelo ZNR402: o valor excede o limite por transação.",
+    6008: "Bloqueado pelo ZNR402: o destinatário não está na lista de permissões.",
+    6009: "Bloqueado pelo ZNR402: a transferência excede o limite móvel de 24 horas.",
     6010: "Estouro aritmético na contabilidade do cofre.",
     6011: "Conta de tokens do cofre incompatível.",
     6012: "Mint do token incompatível.",
@@ -482,5 +482,7 @@ export const ptMessages: Messages = {
     6024: "O ID da quarentena não corresponde à sequência esperada.",
     6025: "A quarentena deve ser resolvida antes de ser encerrada.",
     6026: "A entrada da lista de permissões não pertence a este cofre.",
+    6027: "O hash da fatura já foi liquidado com um PaymentReceipt on-chain.",
+    6028: "O motivo da quarentena não pode estar vazio.",
   },
 };

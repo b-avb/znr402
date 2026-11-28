@@ -2,7 +2,7 @@ import {
   AEGIS402_PROGRAM_ID,
   AEGIS_SEEDS,
   MAX_URI_BYTES,
-} from "@aegis402/mcp/types";
+} from "@znr402/mcp/types";
 import {
   PublicKey,
   SystemProgram,

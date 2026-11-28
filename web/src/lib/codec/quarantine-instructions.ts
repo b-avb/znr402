@@ -2,8 +2,9 @@ import {
   AEGIS402_PROGRAM_ID,
   AEGIS_SEEDS,
   MAX_REASON_BYTES,
-} from "@aegis402/mcp/types";
+} from "@znr402/mcp/types";
 import {
+  type AccountMeta,
   PublicKey,
   SystemProgram,
   TransactionInstruction,
@@ -14,6 +15,7 @@ import {
   writeU32LE,
   writeU64LE,
 } from "./primitives";
+import { deriveReceiptPdaBrowser } from "./x402-instructions";
 
 const IX_CREATE_QUARANTINE_REQUEST = new Uint8Array([
   63, 196, 165, 249, 236, 87, 212, 216,
@@ -65,6 +67,9 @@ export function encodeCreateQuarantineRequestData(params: {
   }
   if (params.invoiceHash.byteLength !== 32) {
     throw new Error("invoiceHash must be exactly 32 bytes.");
+  }
+  if (params.reason.trim().length === 0) {
+    throw new Error("Quarantine reason cannot be empty or whitespace.");
   }
 
   const reasonBytes = new TextEncoder().encode(params.reason);
@@ -136,6 +141,8 @@ export function buildResolveQuarantineInstruction(params: {
   destinationTokenAccount: PublicKey;
   approve: boolean;
   freezeAgentOnReject: boolean;
+  paymentReceipt?: PublicKey | null;
+  invoiceHash?: Uint8Array;
   programId?: PublicKey;
 }): TransactionInstruction {
   const programId = params.programId ?? AEGIS402_PROGRAM_ID;
@@ -144,21 +151,33 @@ export function buildResolveQuarantineInstruction(params: {
     freezeAgentOnReject: params.freezeAgentOnReject,
   });
 
+  const resolvedReceipt =
+    params.paymentReceipt ??
+    deriveReceiptPdaBrowser(
+      params.vaultPolicy,
+      params.invoiceHash ?? new Uint8Array(32),
+      programId,
+    )[0];
+
+  const keys: AccountMeta[] = [
+    { pubkey: params.owner, isSigner: true, isWritable: true },
+    { pubkey: params.vaultPolicy, isSigner: false, isWritable: true },
+    { pubkey: params.vaultAuthority, isSigner: false, isWritable: false },
+    { pubkey: params.vaultTokenAccount, isSigner: false, isWritable: true },
+    { pubkey: params.quarantineRequest, isSigner: false, isWritable: true },
+    {
+      pubkey: params.destinationTokenAccount,
+      isSigner: false,
+      isWritable: true,
+    },
+    { pubkey: SPL_TOKEN_PROGRAM_ID, isSigner: false, isWritable: false },
+    { pubkey: resolvedReceipt, isSigner: false, isWritable: true },
+    { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+  ];
+
   return new TransactionInstruction({
     programId,
-    keys: [
-      { pubkey: params.owner, isSigner: true, isWritable: true },
-      { pubkey: params.vaultPolicy, isSigner: false, isWritable: true },
-      { pubkey: params.vaultAuthority, isSigner: false, isWritable: false },
-      { pubkey: params.vaultTokenAccount, isSigner: false, isWritable: true },
-      { pubkey: params.quarantineRequest, isSigner: false, isWritable: true },
-      {
-        pubkey: params.destinationTokenAccount,
-        isSigner: false,
-        isWritable: true,
-      },
-      { pubkey: SPL_TOKEN_PROGRAM_ID, isSigner: false, isWritable: false },
-    ],
+    keys,
     data: Buffer.from(data),
   });
 }

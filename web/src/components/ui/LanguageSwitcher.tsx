@@ -23,7 +23,7 @@ export function LanguageSwitcher() {
             title={opt.nativeName}
             onClick={() => setLocale(opt.code)}
             className={[
-              "h-6 rounded px-1.5 font-mono text-[11px] tracking-wide transition-colors",
+              "h-6 rounded px-1 font-mono text-[10px] tracking-wide transition-colors sm:px-1.5 sm:text-[11px]",
               "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/40",
               active
                 ? "bg-white/[0.08] font-medium text-zinc-100"

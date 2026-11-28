@@ -51,7 +51,7 @@ export type FailClosedVoiceIntentVerdict =
     };
 
 const UNSAFE_APPROVE_OR_UNFREEZE_PATTERNS =
-  /(?:^|[^\p{L}])(?:unfreeze|descongel\p{L}*|desbloque\p{L}*|approv\p{L}*|aprob\p{L}*|aprov\p{L}*|aprueb\p{L}*|releas\p{L}*|liber\p{L}*|allow\p{L}*|permit\p{L}*|send|envi\p{L}*|enví\p{L}*|pay|pag\p{L}*|transfer\p{L}*|overrid\p{L}*|accept\p{L}*|acept\p{L}*|aceit\p{L}*|confirm\s+payment)(?=$|[^\p{L}])/iu;
+  /(?:^|[^\p{L}])(?:unfreez\p{L}*|descongel\p{L}*|desbloque\p{L}*|approv\p{L}*|aprob\p{L}*|aprov\p{L}*|aprueb\p{L}*|releas\p{L}*|liber\p{L}*|allow\p{L}*|permit\p{L}*|autoriz\p{L}*|authoriz\p{L}*|send\p{L}*|envi\p{L}*|pay|paying|paid|pagar|paga|pague\p{L}*|transferir|transfiere\p{L}*|transfira\p{L}*|transfer\s+(?:the\s+|all\s+)?(?:\d+|funds|usdc|dusdc|tokens|money)|transfer\s+to|overrid\p{L}*|accept\p{L}*|acept\p{L}*|aceit\p{L}*|confirm\p{L}*|execut\p{L}*|disburs\p{L}*)(?=$|[^\p{L}])/iu;
 
 const REJECT_PATTERNS =
   /(?:^|[^\p{L}])(?:reject\p{L}*|rechaz\p{L}*|rejeit\p{L}*|deny|deneg\p{L}*|declin\p{L}*|cancel\p{L}*)(?=$|[^\p{L}])/iu;
@@ -170,7 +170,7 @@ async function transcribeViaElevenLabsScribe(params: {
       }
       return {
         text: null,
-        apiErrorHint: `ElevenLabs Scribe API returned HTTP ${response.status}. Verify ELEVENLABS_API_KEY in web/.env.local.`,
+        apiErrorHint: `ElevenLabs Scribe API returned HTTP ${response.status}. Verify server ELEVENLABS_API_KEY configuration.`,
       };
     }
 
@@ -229,7 +229,7 @@ export async function evaluateFailClosedVoiceCommand(
       transcript: "",
       provider,
       policyMessage:
-        "Microphone audio captured, but ELEVENLABS_API_KEY is not set in web/.env.local (Brave/Firefox disable local Web Speech fallback). Add ELEVENLABS_API_KEY to transcribe via ElevenLabs Scribe v1.",
+        "Microphone audio captured, but server-side speech transcription is not configured (some browsers disable local Web Speech fallback). Configure ELEVENLABS_API_KEY to transcribe via ElevenLabs Scribe v1.",
       refusalVoiceAlert: null,
     };
   }

@@ -121,10 +121,11 @@ describe("Suite 01: F6 Deterministic PDA Derivation (Tiers 1 & 2)", () => {
     assert.notEqual(customQuarantine.address.toBase58(), defaultQuarantine.address.toBase58());
   });
 
-  it("T2-01: empty vaultName throws validation error", async () => {
+  it("T2-01: empty or whitespace-only vaultName throws validation error", async () => {
     const sdk = await loadAegisSdk();
     const owner = deterministicKeypair("t2-01-owner").publicKey;
     assert.throws(() => sdk.deriveVaultAddresses(owner.toBase58(), ""));
+    assert.throws(() => sdk.deriveVaultAddresses(owner.toBase58(), "   "));
   });
 
   it("T2-02: vaultName of 1 ASCII byte and exact 32 ASCII bytes succeeds deterministically", async () => {
@@ -172,12 +173,12 @@ describe("Suite 01: F6 Deterministic PDA Derivation (Tiers 1 & 2)", () => {
     assert.throws(() => sdk.deriveReceiptPda("not-a-valid-pubkey", sha256Bytes("ok")));
   });
 
-  it("T2-06: deriveQuarantinePda handles 0n, >MAX_SAFE_INTEGER, and u64::MAX losslessly and rejects negative IDs", async () => {
+  it("T2-06: deriveQuarantinePda handles 1n, >MAX_SAFE_INTEGER (bigint/string), and u64::MAX losslessly and rejects 0, unsafe numbers, and negative IDs", async () => {
     const sdk = await loadAegisSdk();
     const vaultPolicy = deterministicKeypair("t2-06-policy").publicKey;
     const vpStr = vaultPolicy.toBase58();
 
-    for (const id of [0n, ABOVE_MAX_SAFE_INT, U64_MAX]) {
+    for (const id of [1n, ABOVE_MAX_SAFE_INT, U64_MAX]) {
       const idBuf = Buffer.alloc(8);
       idBuf.writeBigUInt64LE(id, 0);
       const [expectedPda, expectedBump] = PublicKey.findProgramAddressSync(
@@ -189,6 +190,10 @@ describe("Suite 01: F6 Deterministic PDA Derivation (Tiers 1 & 2)", () => {
       assert.equal(res.bump, expectedBump);
     }
 
+    assert.throws(() => sdk.deriveQuarantinePda(vpStr, 0));
+    assert.throws(() => sdk.deriveQuarantinePda(vpStr, 0n));
+    assert.throws(() => sdk.deriveQuarantinePda(vpStr, "0"));
+    assert.throws(() => sdk.deriveQuarantinePda(vpStr, Number(ABOVE_MAX_SAFE_INT)));
     assert.throws(() => sdk.deriveQuarantinePda(vpStr, -1));
     assert.throws(() => sdk.deriveQuarantinePda(vpStr, -1n));
     assert.throws(() => sdk.deriveQuarantinePda(vpStr, U64_MAX + 1n));

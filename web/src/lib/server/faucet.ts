@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { deriveVaultAddresses } from "@aegis402/mcp/pda";
+import { deriveVaultAddresses } from "@znr402/mcp/pda";
 import {
   MINT_SIZE,
   TOKEN_PROGRAM_ID,
@@ -51,6 +51,7 @@ const OWNER_TARGET_LAMPORTS = 25_000_000; // 0.025 SOL
 const AGENT_MIN_LAMPORTS = 5_000_000; // 0.005 SOL
 const AGENT_TARGET_LAMPORTS = 12_000_000; // 0.012 SOL
 const FAUCET_MIN_RESERVE_LAMPORTS = Math.round(0.05 * LAMPORTS_PER_SOL);
+const SETUP_CACHE_TTL_MS = 30_000;
 
 export interface FaucetRuntimeAssets {
   readonly authority: Keypair;
@@ -60,7 +61,12 @@ export interface FaucetRuntimeAssets {
   readonly demoMerchant: PublicKey;
 }
 
-const setupPromiseByKey = new Map<string, Promise<void>>();
+interface CachedSetupEntry {
+  readonly promise: Promise<void>;
+  readonly createdAtMs: number;
+}
+
+const setupPromiseByKey = new Map<string, CachedSetupEntry>();
 const rateLimitBuckets = new Map<string, number[]>();
 
 function parseSecretKeyString(raw: string): Keypair {
@@ -102,7 +108,9 @@ export function loadFaucetRuntimeAssets(
 ): FaucetRuntimeAssets | null {
   let authority: Keypair | null = null;
 
-  const envSecret = envOverride.AEGIS402_FAUCET_SECRET_KEY?.trim();
+  const envSecret =
+    envOverride.ZNR402_FAUCET_SECRET_KEY?.trim() ||
+    envOverride.AEGIS402_FAUCET_SECRET_KEY?.trim();
   if (envSecret && envSecret.length > 0) {
     authority = parseSecretKeyString(envSecret);
   } else if (envOverride.NODE_ENV !== "production") {
@@ -159,14 +167,24 @@ export function resetFaucetRateLimitsForTests(): void {
   setupPromiseByKey.clear();
 }
 
+export function invalidateFaucetSetupCache(
+  connection: Connection,
+  assets: FaucetRuntimeAssets,
+): void {
+  setupPromiseByKey.delete(
+    `${connection.rpcEndpoint}:${assets.dusdcMint.toBase58()}`,
+  );
+}
+
 export async function ensureFaucetAssetsOnChain(
   connection: Connection,
   assets: FaucetRuntimeAssets,
+  nowMs = Date.now(),
 ): Promise<void> {
   const cacheKey = `${connection.rpcEndpoint}:${assets.dusdcMint.toBase58()}`;
-  const inFlight = setupPromiseByKey.get(cacheKey);
-  if (inFlight) {
-    return inFlight;
+  const existing = setupPromiseByKey.get(cacheKey);
+  if (existing && nowMs - existing.createdAtMs < SETUP_CACHE_TTL_MS) {
+    return existing.promise;
   }
 
   const task = (async () => {
@@ -230,7 +248,7 @@ export async function ensureFaucetAssetsOnChain(
     throw err;
   });
 
-  setupPromiseByKey.set(cacheKey, task);
+  setupPromiseByKey.set(cacheKey, { promise: task, createdAtMs: nowMs });
   return task;
 }
 
@@ -346,7 +364,7 @@ export async function executeMintVaultDusdc(params: {
     derived.vaultTokenAccount,
     "confirmed",
   );
-  if (!vaultTokenInfo) {
+  if (!vaultTokenInfo || !vaultTokenInfo.owner.equals(TOKEN_PROGRAM_ID)) {
     throw new Error(
       "Vault is not initialized on Solana Devnet yet. Initialize the vault first, then mint 100 dUSDC.",
     );
@@ -393,12 +411,18 @@ export async function executeMintVaultDusdc(params: {
     }
   }
 
-  const signature = await sendAndConfirmTransaction(
-    connection,
-    tx,
-    [assets.authority],
-    { commitment: "confirmed" },
-  );
+  let signature: string;
+  try {
+    signature = await sendAndConfirmTransaction(
+      connection,
+      tx,
+      [assets.authority],
+      { commitment: "confirmed" },
+    );
+  } catch (err: unknown) {
+    invalidateFaucetSetupCache(connection, assets);
+    throw err;
+  }
 
   return {
     signature,

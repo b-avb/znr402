@@ -4,7 +4,8 @@ import { assertNodeServerRuntime, pubkeyStringSchema } from "./http";
 
 assertNodeServerRuntime("web/src/lib/server/soc-store.ts");
 
-const MAX_MEMORY_INCIDENTS = 200;
+const MAX_INCIDENTS_PER_VAULT = 50;
+const MAX_TRACKED_VAULTS = 500;
 
 export const socIncidentInputSchema = z.object({
   vaultPolicy: pubkeyStringSchema,
@@ -52,7 +53,22 @@ export interface SocIncidentRecord {
   readonly summary: string;
 }
 
-const memoryIncidents: SocIncidentRecord[] = [];
+const memoryIncidentsByVault = new Map<string, SocIncidentRecord[]>();
+
+function storeIncidentInVaultPartition(incident: SocIncidentRecord): void {
+  const existing = memoryIncidentsByVault.get(incident.vaultPolicy) ?? [];
+  memoryIncidentsByVault.delete(incident.vaultPolicy);
+
+  if (existing.length === 0 && memoryIncidentsByVault.size >= MAX_TRACKED_VAULTS) {
+    const oldestVault = memoryIncidentsByVault.keys().next().value;
+    if (oldestVault !== undefined) {
+      memoryIncidentsByVault.delete(oldestVault);
+    }
+  }
+
+  const nextList = [incident, ...existing].slice(0, MAX_INCIDENTS_PER_VAULT);
+  memoryIncidentsByVault.set(incident.vaultPolicy, nextList);
+}
 
 function resolveSupabaseCredentials(): {
   readonly url: string;
@@ -105,10 +121,7 @@ export async function recordSocIncident(
     summary: input.summary,
   };
 
-  memoryIncidents.unshift(incident);
-  if (memoryIncidents.length > MAX_MEMORY_INCIDENTS) {
-    memoryIncidents.length = MAX_MEMORY_INCIDENTS;
-  }
+  storeIncidentInVaultPartition(incident);
 
   const supabase = resolveSupabaseCredentials();
   if (supabase) {
@@ -181,7 +194,11 @@ export async function listSocIncidents(vaultPolicy?: string): Promise<{
           createdAt: String(row.created_at ?? ""),
           vaultPolicy: String(row.vault_policy ?? ""),
           vector:
-            row.vector === "rogue-recipient" ? "rogue-recipient" : "drain-98",
+            row.vector === "rogue-recipient"
+              ? "rogue-recipient"
+              : row.vector === "micro-burst"
+                ? "micro-burst"
+                : "drain-98",
           defenseMode:
             row.defense_mode === "quarantine"
               ? "quarantine"
@@ -219,12 +236,19 @@ export async function listSocIncidents(vaultPolicy?: string): Promise<{
     }
   }
 
-  const filtered = vaultPolicy
-    ? memoryIncidents.filter((item) => item.vaultPolicy === vaultPolicy)
-    : memoryIncidents;
-  return { incidents: filtered.slice(0, 20), storage: "memory" };
+  if (vaultPolicy) {
+    const vaultItems = memoryIncidentsByVault.get(vaultPolicy) ?? [];
+    return { incidents: vaultItems.slice(0, 20), storage: "memory" };
+  }
+
+  const combined: SocIncidentRecord[] = [];
+  for (const items of memoryIncidentsByVault.values()) {
+    combined.push(...items);
+  }
+  combined.sort((a, b) => (b.createdAt > a.createdAt ? 1 : b.createdAt < a.createdAt ? -1 : 0));
+  return { incidents: combined.slice(0, 20), storage: "memory" };
 }
 
 export function clearMemorySocIncidentsForTests(): void {
-  memoryIncidents.length = 0;
+  memoryIncidentsByVault.clear();
 }

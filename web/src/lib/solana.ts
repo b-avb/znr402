@@ -1,8 +1,8 @@
-import { deriveVaultAddresses } from "@aegis402/mcp/pda";
+import { deriveVaultAddresses } from "@znr402/mcp/pda";
 import {
   AegisValidationError,
   MAX_VAULT_NAME_BYTES,
-} from "@aegis402/mcp/types";
+} from "@znr402/mcp/types";
 import {
   PublicKey,
   Transaction,
@@ -68,7 +68,11 @@ export function computeVaultPreview(
 ): VaultPreviewOutcome {
   const ws = getMessages(locale).walletSession;
   const byteLen = utf8ByteLength(vaultName);
-  if (byteLen === 0) {
+  if (
+    byteLen === 0 ||
+    vaultName.trim().length === 0 ||
+    vaultName !== vaultName.trim()
+  ) {
     return {
       preview: null,
       validationError: ws.vaultIdEmpty,

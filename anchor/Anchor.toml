@@ -7,10 +7,10 @@ resolution = true
 skip-lint = false
 
 [programs.localnet]
-aegis402 = "3LPrRgo2DqCa7BC3aBBn37QRMHURofcpY2svJ2H5LUWB"
+znr402 = "3LPrRgo2DqCa7BC3aBBn37QRMHURofcpY2svJ2H5LUWB"
 
 [programs.devnet]
-aegis402 = "3LPrRgo2DqCa7BC3aBBn37QRMHURofcpY2svJ2H5LUWB"
+znr402 = "3LPrRgo2DqCa7BC3aBBn37QRMHURofcpY2svJ2H5LUWB"
 
 [registry]
 url = "https://api.apr.dev"

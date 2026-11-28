@@ -1,12 +1,16 @@
 import * as anchorPkg from "@coral-xyz/anchor";
-import { AEGIS402_IDL } from "@aegis402/mcp/idl";
+import { AEGIS402_IDL } from "@znr402/mcp/idl";
 import {
   deriveReceiptPda,
   deriveVaultAddresses,
   deriveWhitelistEntryPda,
-} from "@aegis402/mcp/pda";
-import { AEGIS402_PROGRAM_ID } from "@aegis402/mcp/types";
-import { encodeXPaymentHeader, decodeXPaymentHeader } from "@aegis402/mcp/x402";
+} from "@znr402/mcp/pda";
+import { AEGIS402_PROGRAM_ID } from "@znr402/mcp/types";
+import {
+  encodeXPaymentHeader,
+  decodeXPaymentHeader,
+  normalizeInvoiceHash32,
+} from "@znr402/mcp/x402";
 import { Connection, Keypair, SystemProgram, type PublicKey } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
 import {
@@ -24,6 +28,7 @@ import {
   decodeXPaymentHeaderBrowser,
   encodeXPaymentHeaderBrowser,
   hexToBytes32,
+  normalizeInvoiceHash32Browser,
 } from "@/lib/x402-browser";
 
 const anchor =
@@ -242,7 +247,7 @@ describe("Slice 3.3 Low-Level Browser Borsh Codec vs Anchor IDL", () => {
     }
   });
 
-  it("matches @aegis402/mcp X-PAYMENT base64 encoding/decoding byte-for-byte and rejects invalid codec inputs", () => {
+  it("matches @znr402/mcp X-PAYMENT base64 encoding/decoding and SHA-256 invoice normalization byte-for-byte", () => {
     const proof = {
       signature: "5".repeat(88),
       receiptPda: Keypair.generate().publicKey.toBase58(),
@@ -258,6 +263,17 @@ describe("Slice 3.3 Low-Level Browser Borsh Codec vs Anchor IDL", () => {
     expect(browserEncoded).toBe(mcpEncoded);
     expect(decodeXPaymentHeaderBrowser(mcpEncoded)).toEqual(proof);
     expect(decodeXPaymentHeader(browserEncoded)).toEqual(proof);
+
+    for (const sample of [
+      "ab".repeat(32),
+      `0x${"cd".repeat(32)}`,
+      "znr402:redteam:drain-98:1",
+      "invoice-utf8-Zéner-402-🚀",
+    ]) {
+      expect(bytesToHex(normalizeInvoiceHash32Browser(sample))).toBe(
+        bytesToHex(normalizeInvoiceHash32(sample)),
+      );
+    }
 
     const parsedHex = hexToBytes32(`0x${"cd".repeat(32)}`);
     expect(bytesToHex(parsedHex)).toBe("cd".repeat(32));

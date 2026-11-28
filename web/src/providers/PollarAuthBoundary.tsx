@@ -20,7 +20,7 @@ import { PUBLIC_APP_CONFIG } from "@/config/env";
 
 const FALLBACK_SANDBOX_POLLAR_CONFIG: PollarConfig = {
   application: {
-    name: "Aegis402",
+    name: "ZNR402",
     network: "testnet",
     chains: ["SOLANA"],
     walletProvisioning: "AT_LOGIN",

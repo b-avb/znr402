@@ -1,5 +1,5 @@
 import * as anchorPkg from "@coral-xyz/anchor";
-import { AEGIS402_IDL } from "@aegis402/mcp/idl";
+import { AEGIS402_IDL } from "@znr402/mcp/idl";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import bs58 from "bs58";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -13,6 +13,7 @@ import {
 } from "@/lib/server/faucet";
 import {
   computeRemainingDailyBudget,
+  decodeSplTokenAccount,
   decodeVaultPolicyAccount,
   decodeWhitelistEntryAccount,
   encodeAddWhitelistEntryData,
@@ -28,7 +29,7 @@ const anchor =
   anchorPkg;
 const { BN, BorshAccountsCoder, BorshInstructionCoder } = anchor;
 
-describe("Aegis402 Vault Borsh Codec (Byte-for-Byte Anchor IDL Equivalence)", () => {
+describe("ZNR402 Vault Borsh Codec (Byte-for-Byte Anchor IDL Equivalence)", () => {
   const ixCoder = new BorshInstructionCoder(
     AEGIS402_IDL as unknown as anchorPkg.Idl,
   );
@@ -102,7 +103,7 @@ describe("Aegis402 Vault Borsh Codec (Byte-for-Byte Anchor IDL Equivalence)", ()
     expect(wlDecoded.bump).toBe(252);
   });
 
-  it("decodes Anchor BorshAccountsCoder VaultPolicy payloads and computes rolling 24h budget", async () => {
+  it("decodes Anchor BorshAccountsCoder VaultPolicy payloads, enforces fatal UTF-8 & canonical bools (R1-B2), and validates 165-byte SPL Token accounts (R1-B1)", async () => {
     const owner = Keypair.generate().publicKey;
     const agentSigner = Keypair.generate().publicKey;
     const tokenMint = Keypair.generate().publicKey;
@@ -148,6 +149,27 @@ describe("Aegis402 Vault Borsh Codec (Byte-for-Byte Anchor IDL Equivalence)", ()
     expect(decoded.policyBump).toBe(254);
     expect(decoded.authorityBump).toBe(253);
 
+    // R1-B2: non-canonical boolean byte (2) in is_frozen throws
+    const badBoolBuf = new Uint8Array(encodedBuf);
+    const isFrozenOffset = 8 + 32 * 4 + 4 + "judge-vault".length + 8 * 4;
+    badBoolBuf[isFrozenOffset] = 2;
+    expect(() => decodeVaultPolicyAccount(badBoolBuf)).toThrow(
+      /invalid boolean byte/i,
+    );
+
+    // R1-B2: invalid UTF-8 byte in vault_name throws
+    const badUtf8Buf = new Uint8Array(encodedBuf);
+    badUtf8Buf[8 + 32 * 4 + 4] = 0xff;
+    expect(() => decodeVaultPolicyAccount(badUtf8Buf)).toThrow(/utf-8/i);
+
+    // R1-B1: SPL Token account must be >= 165 bytes and state 1 or 2
+    expect(() => decodeSplTokenAccount(new Uint8Array(72))).toThrow(/165/);
+    const uninitializedSpl = new Uint8Array(165);
+    uninitializedSpl[108] = 0; // AccountState::Uninitialized
+    expect(() => decodeSplTokenAccount(uninitializedSpl)).toThrow(
+      /invalid spl tokenaccount state/i,
+    );
+
     // Inside active 24h window -> 25.00 - 7.50 = 17.50 dUSDC
     expect(computeRemainingDailyBudget(decoded, 1_700_000_500n)).toBe(
       17_500_000n,
@@ -158,7 +180,7 @@ describe("Aegis402 Vault Borsh Codec (Byte-for-Byte Anchor IDL Equivalence)", ()
     );
   });
 
-  it("rejects invalid policy arguments and formats/parses exact 6-decimal dUSDC units", () => {
+  it("rejects invalid policy arguments and formats/parses exact 6-decimal dUSDC units including ES/PT comma decimals (R3-UX3)", () => {
     const validAgent = Keypair.generate().publicKey;
     expect(() =>
       encodeInitializeVaultData({
@@ -182,6 +204,9 @@ describe("Aegis402 Vault Borsh Codec (Byte-for-Byte Anchor IDL Equivalence)", ()
 
     expect(parseTokenUnits("100", 6)).toBe(100_000_000n);
     expect(parseTokenUnits("5.25", 6)).toBe(5_250_000n);
+    expect(parseTokenUnits("2,50", 6)).toBe(2_500_000n);
+    expect(parseTokenUnits("12,345", 6)).toBe(12_345_000n);
+    expect(parseTokenUnits("2,50,00", 6)).toBeNull();
     expect(parseTokenUnits("5.1234567", 6)).toBeNull();
     expect(parseTokenUnits("-1", 6)).toBeNull();
     expect(formatTokenUnits(100_000_000n, 6, 2)).toBe("100.00");
@@ -194,27 +219,27 @@ describe("Judge Devnet Faucet Server Security & Validation", () => {
     resetFaucetRateLimitsForTests();
   });
 
-  it("derives deterministic dUSDC mint & merchant keypairs and parses JSON/base58 secrets", () => {
+  it("derives deterministic dUSDC mint & merchant keypairs from ZNR402_FAUCET_SECRET_KEY or AEGIS402_FAUCET_SECRET_KEY fallback", () => {
     const master = Keypair.generate();
-    const jsonAssets = loadFaucetRuntimeAssets({
+    const znrAssets = loadFaucetRuntimeAssets({
       NODE_ENV: "production",
-      AEGIS402_FAUCET_SECRET_KEY: JSON.stringify(Array.from(master.secretKey)),
+      ZNR402_FAUCET_SECRET_KEY: JSON.stringify(Array.from(master.secretKey)),
     });
     const b58Assets = loadFaucetRuntimeAssets({
       NODE_ENV: "production",
       AEGIS402_FAUCET_SECRET_KEY: bs58.encode(master.secretKey),
     });
 
-    expect(jsonAssets).not.toBeNull();
+    expect(znrAssets).not.toBeNull();
     expect(b58Assets).not.toBeNull();
-    expect(jsonAssets!.dusdcMint.toBase58()).toBe(
+    expect(znrAssets!.dusdcMint.toBase58()).toBe(
       b58Assets!.dusdcMint.toBase58(),
     );
-    expect(jsonAssets!.demoMerchant.toBase58()).toBe(
+    expect(znrAssets!.demoMerchant.toBase58()).toBe(
       b58Assets!.demoMerchant.toBase58(),
     );
-    expect(jsonAssets!.dusdcMint.toBase58()).not.toBe(
-      jsonAssets!.demoMerchant.toBase58(),
+    expect(znrAssets!.dusdcMint.toBase58()).not.toBe(
+      znrAssets!.demoMerchant.toBase58(),
     );
 
     const sub1 = deriveDeterministicSubKeypair("tag-a", master.secretKey);
@@ -223,12 +248,13 @@ describe("Judge Devnet Faucet Server Security & Validation", () => {
 
     const unconfigured = loadFaucetRuntimeAssets({
       NODE_ENV: "production",
+      ZNR402_FAUCET_SECRET_KEY: "",
       AEGIS402_FAUCET_SECRET_KEY: "",
     });
     expect(unconfigured).toBeNull();
   });
 
-  it("enforces sliding-window rate limits and rejects malformed POST /api/faucet payloads", async () => {
+  it("enforces sliding-window rate limits and rejects malformed or whitespace POST /api/faucet payloads (GC2-F1)", async () => {
     expect(checkFaucetRateLimit("ip:owner:mint", 2, 60_000, 1_000).allowed).toBe(
       true,
     );
@@ -257,5 +283,16 @@ describe("Judge Devnet Faucet Server Security & Validation", () => {
     });
     const badPubkeyRes = await faucetPostHandler(badPubkeyReq);
     expect(badPubkeyRes.status).toBe(400);
+
+    const whitespaceVaultReq = new Request("http://localhost:3402/api/faucet", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        mode: "mint-dusdc",
+        ownerAddress: Keypair.generate().publicKey.toBase58(),
+        vaultName: "   ",
+      }),
+    });
+    expect((await faucetPostHandler(whitespaceVaultReq)).status).toBe(400);
   });
 });

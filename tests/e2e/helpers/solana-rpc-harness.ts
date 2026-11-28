@@ -35,6 +35,7 @@ const DISC = {
   ACC_PAYMENT_RECEIPT: Buffer.from([168, 198, 209, 4, 60, 235, 126, 109]),
   ACC_QUARANTINE_REQUEST: Buffer.from([94, 232, 49, 38, 159, 63, 243, 125]),
   ACC_VAULT_POLICY: Buffer.from([114, 95, 33, 99, 228, 82, 116, 98]),
+  ACC_WHITELIST_ENTRY: Buffer.from([51, 70, 173, 81, 219, 192, 234, 62]),
 } as const;
 
 export const AEGIS_ERROR_TABLE: Record<number, { name: string; msg: string }> = {
@@ -562,8 +563,9 @@ export class SolanaRpcTestHarness {
   private simulateTransactionCalls = 0;
 
   async start(): Promise<string> {
-    if (process.env.AEGIS402_E2E_RPC_URL) {
-      return process.env.AEGIS402_E2E_RPC_URL;
+    const extRpc = process.env.ZNR402_E2E_RPC_URL ?? process.env.AEGIS402_E2E_RPC_URL;
+    if (extRpc) {
+      return extRpc;
     }
     if (this.server) {
       return this.rpcUrl;
@@ -642,8 +644,9 @@ export class SolanaRpcTestHarness {
   }
 
   get rpcUrl(): string {
-    if (process.env.AEGIS402_E2E_RPC_URL) {
-      return process.env.AEGIS402_E2E_RPC_URL;
+    const extRpc = process.env.ZNR402_E2E_RPC_URL ?? process.env.AEGIS402_E2E_RPC_URL;
+    if (extRpc) {
+      return extRpc;
     }
     return `http://127.0.0.1:${this.port}`;
   }
@@ -906,6 +909,33 @@ export class SolanaRpcTestHarness {
     return receiptPda;
   }
 
+  seedWhitelistEntry(params: {
+    vaultPolicy: PublicKey;
+    recipient: PublicKey;
+    programId?: PublicKey;
+  }): PublicKey {
+    const programId = params.programId ?? DEFAULT_AEGIS_PROGRAM_ID;
+    const [wlPda, bump] = PublicKey.findProgramAddressSync(
+      [Buffer.from("whitelist"), params.vaultPolicy.toBuffer(), params.recipient.toBuffer()],
+      programId
+    );
+    const data = Buffer.concat([
+      DISC.ACC_WHITELIST_ENTRY,
+      params.vaultPolicy.toBuffer(),
+      params.recipient.toBuffer(),
+      encodeI64LE(this.unixTimestamp),
+      Buffer.from([bump]),
+    ]);
+    this.accounts.set(wlPda.toBase58(), {
+      lamports: 1_500_000,
+      owner: programId,
+      data,
+      executable: false,
+      rentEpoch: 0,
+    });
+    return wlPda;
+  }
+
   getVaultPolicyState(vaultPolicy: PublicKey): VaultPolicyRecord | null {
     const acc = this.accounts.get(vaultPolicy.toBase58());
     if (!acc) return null;
@@ -1008,6 +1038,26 @@ export class SolanaRpcTestHarness {
     };
   }
 
+  private decodeBase58FilterBytes(encoded: string): Buffer {
+    let leadingZeros = 0;
+    for (let i = 0; i < encoded.length && encoded[i] === "1"; i++) {
+      leadingZeros += 1;
+    }
+    let num = 0n;
+    for (let i = 0; i < encoded.length; i++) {
+      const idx = BASE58_ALPHABET.indexOf(encoded[i]!);
+      if (idx === -1) throw new Error("Invalid base58 filter");
+      num = num * 58n + BigInt(idx);
+    }
+    const be: number[] = [];
+    while (num > 0n) {
+      be.push(Number(num & 0xffn));
+      num >>= 8n;
+    }
+    be.reverse();
+    return Buffer.concat([Buffer.alloc(leadingZeros, 0), Buffer.from(be)]);
+  }
+
   private executeRpcMethod(method: string, params: unknown[]): unknown {
     switch (method) {
       case "getAccountInfo": {
@@ -1023,6 +1073,52 @@ export class SolanaRpcTestHarness {
           context: { slot: this.slot },
           value: keys.map((k) => this.formatAccountInfo(this.accounts.get(k))),
         };
+      }
+      case "getProgramAccounts": {
+        const programPk = String(params[0] ?? "");
+        const cfg = (params[1] ?? {}) as {
+          withContext?: boolean;
+          filters?: Array<{
+            dataSize?: number;
+            memcmp?: { offset: number; bytes: string; encoding?: string };
+          }>;
+        };
+        const filters = Array.isArray(cfg.filters) ? cfg.filters : [];
+        const matched: Array<Record<string, unknown>> = [];
+
+        for (const [pubkey, acc] of this.accounts.entries()) {
+          if (acc.owner.toBase58() !== programPk) continue;
+          let ok = true;
+          for (const f of filters) {
+            if (typeof f.dataSize === "number" && acc.data.length !== f.dataSize) {
+              ok = false;
+              break;
+            }
+            if (f.memcmp) {
+              const needle =
+                f.memcmp.encoding === "base64"
+                  ? Buffer.from(f.memcmp.bytes, "base64")
+                  : this.decodeBase58FilterBytes(f.memcmp.bytes);
+              const slice = acc.data.subarray(
+                f.memcmp.offset,
+                f.memcmp.offset + needle.length
+              );
+              if (slice.length !== needle.length || !slice.equals(needle)) {
+                ok = false;
+                break;
+              }
+            }
+          }
+          if (ok) {
+            matched.push({
+              pubkey,
+              account: this.formatAccountInfo(acc),
+            });
+          }
+        }
+        return cfg.withContext
+          ? { context: { slot: this.slot }, value: matched }
+          : matched;
       }
       case "getTokenAccountBalance": {
         const pubkey = String(params[0] ?? "");

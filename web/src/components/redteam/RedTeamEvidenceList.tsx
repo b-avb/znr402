@@ -64,6 +64,7 @@ export function RedTeamEvidenceList({
       (line) =>
         line.includes("AnchorError") ||
         line.includes("Error Code") ||
+        line.includes("Blocked by ZNR402") ||
         line.includes("Blocked by Aegis402") ||
         line.includes("custom program error"),
     ) ?? [];

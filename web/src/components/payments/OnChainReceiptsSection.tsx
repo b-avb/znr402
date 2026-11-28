@@ -27,16 +27,25 @@ const COPY_BY_LOCALE = {
     title: "On-Chain PaymentReceipt Ledger",
     meta: "Immutable HTTP 402 proofs queried directly from Solana Devnet",
     viewAria: "View PaymentReceipt PDA on Solana Explorer",
+    confirmedLabel: "Confirmed",
+    receiptLabel: "Receipt",
+    merchantLabel: "Merchant",
   },
   es: {
     title: "Libro On-Chain de PaymentReceipt PDAs",
     meta: "Pruebas HTTP 402 inmutables leídas directo desde Solana Devnet",
     viewAria: "Ver PaymentReceipt PDA en Solana Explorer",
+    confirmedLabel: "Confirmado",
+    receiptLabel: "Recibo",
+    merchantLabel: "Comercio",
   },
   pt: {
     title: "Registro On-Chain de PaymentReceipt PDAs",
     meta: "Provas HTTP 402 imutáveis lidas diretamente da Solana Devnet",
     viewAria: "Ver PaymentReceipt PDA no Solana Explorer",
+    confirmedLabel: "Confirmado",
+    receiptLabel: "Recibo",
+    merchantLabel: "Recebedor",
   },
 } as const;
 
@@ -127,7 +136,7 @@ export function OnChainReceiptsSection({
           const timeIso =
             tsSec > 0
               ? `${new Date(tsSec * 1000).toISOString().slice(11, 19)} UTC`
-              : "Confirmed";
+              : copy.confirmedLabel;
           return (
             <div
               key={item.pda}
@@ -139,7 +148,8 @@ export function OnChainReceiptsSection({
                   {item.decoded.resourceUri || "/api/x402/alpha-feed"}
                 </div>
                 <div className="font-mono text-[11px] text-zinc-500">
-                  {timeIso} · Receipt {shortenAddress(item.pda, 5)} · Merchant{" "}
+                  {timeIso} · {copy.receiptLabel} {shortenAddress(item.pda, 5)}{" "}
+                  · {copy.merchantLabel}{" "}
                   {shortenAddress(item.decoded.recipient.toBase58(), 4)}
                 </div>
               </div>

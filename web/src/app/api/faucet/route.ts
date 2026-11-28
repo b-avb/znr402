@@ -1,4 +1,4 @@
-import { MAX_VAULT_NAME_BYTES } from "@aegis402/mcp/types";
+import { MAX_VAULT_NAME_BYTES } from "@znr402/mcp/types";
 import { Connection, PublicKey } from "@solana/web3.js";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -12,7 +12,11 @@ import {
   getServerSolanaRpcUrl,
   loadFaucetRuntimeAssets,
 } from "@/lib/server/faucet";
-import { getClientIp, pubkeyStringSchema } from "@/lib/server/http";
+import {
+  getClientIp,
+  pubkeyStringSchema,
+  sanitizeServerErrorMessage,
+} from "@/lib/server/http";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -30,6 +34,10 @@ const faucetPostSchema = z.discriminatedUnion("mode", [
       .string()
       .min(1, "Vault name is required.")
       .refine(
+        (val) => val.trim().length > 0 && val === val.trim(),
+        "Vault name cannot be blank or contain leading/trailing whitespace.",
+      )
+      .refine(
         (val) => {
           const bytes = utf8ByteLength(val);
           return bytes >= 1 && bytes <= MAX_VAULT_NAME_BYTES;
@@ -40,7 +48,26 @@ const faucetPostSchema = z.discriminatedUnion("mode", [
   }),
 ]);
 
-export async function GET() {
+export async function GET(request?: Request) {
+  const clientIp = request ? getClientIp(request) : "local";
+  const rateCheck = checkFaucetRateLimit(`faucet-get:${clientIp}`, 30, 60_000);
+  if (!rateCheck.allowed) {
+    return NextResponse.json(
+      {
+        configured: false,
+        dusdcMint: null,
+        decimals: DUSDC_DECIMALS,
+        defaultMerchant: null,
+        faucetAuthority: null,
+        error: "Rate limit exceeded for faucet metadata.",
+      },
+      {
+        status: 429,
+        headers: { "Retry-After": String(rateCheck.retryAfterSec) },
+      },
+    );
+  }
+
   try {
     const assets = loadFaucetRuntimeAssets();
     if (!assets) {
@@ -71,10 +98,10 @@ export async function GET() {
         decimals: DUSDC_DECIMALS,
         defaultMerchant: null,
         faucetAuthority: null,
-        error:
-          err instanceof Error
-            ? err.message
-            : "Failed to initialize Devnet dUSDC mint.",
+        error: sanitizeServerErrorMessage(
+          err,
+          "Failed to initialize Devnet dUSDC mint.",
+        ),
       },
       { status: 503 },
     );
@@ -104,7 +131,7 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         error:
-          "Devnet faucet authority is not configured on this server (AEGIS402_FAUCET_SECRET_KEY).",
+          "Devnet faucet authority is not configured on this server (ZNR402_FAUCET_SECRET_KEY).",
       },
       { status: 503 },
     );
@@ -168,10 +195,10 @@ export async function POST(request: Request) {
   } catch (err: unknown) {
     return NextResponse.json(
       {
-        error:
-          err instanceof Error
-            ? err.message
-            : "Devnet faucet transaction failed.",
+        error: sanitizeServerErrorMessage(
+          err,
+          "Devnet faucet transaction failed.",
+        ),
       },
       { status: 500 },
     );

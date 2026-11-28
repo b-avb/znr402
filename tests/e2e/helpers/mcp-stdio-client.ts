@@ -15,7 +15,7 @@ const tempKeypairFiles = new Set<string>();
  * Never writes secret files inside the repository.
  */
 export function createTempKeypairFile(keypair: Keypair): string {
-  const filePath = path.join(os.tmpdir(), `aegis402-e2e-${crypto.randomUUID()}.json`);
+  const filePath = path.join(os.tmpdir(), `znr402-e2e-${crypto.randomUUID()}.json`);
   fs.writeFileSync(filePath, JSON.stringify(Array.from(keypair.secretKey)), {
     encoding: "utf8",
     mode: 0o600,
@@ -39,6 +39,31 @@ export function cleanupAllTempKeypairFiles(): void {
   }
 }
 
+function buildSpawnEnv(
+  envOverrides: Record<string, string | undefined>,
+): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    if (
+      v !== undefined &&
+      !k.startsWith("ZNR402_") &&
+      !k.startsWith("AEGIS402_") &&
+      k !== "SOLANA_RPC_URL" &&
+      k !== "NEXT_PUBLIC_SOLANA_RPC_URL"
+    ) {
+      env[k] = v;
+    }
+  }
+  // Allow 127.0.0.1 mock x402 merchant servers in E2E harness unless test overrides it
+  env.ZNR402_ALLOW_PRIVATE_HOSTS = "true";
+  for (const [k, v] of Object.entries(envOverrides)) {
+    if (v !== undefined) {
+      env[k] = v;
+    }
+  }
+  return env;
+}
+
 export interface McpToolCallOutput {
   isError: boolean;
   rawText: string;
@@ -53,17 +78,7 @@ export class McpStdioTestClient {
 
   async connect(envOverrides: Record<string, string | undefined>): Promise<void> {
     const cliPath = getCliPath();
-    const env: Record<string, string> = {};
-    for (const [k, v] of Object.entries(process.env)) {
-      if (v !== undefined && !k.startsWith("AEGIS402_") && k !== "SOLANA_RPC_URL") {
-        env[k] = v;
-      }
-    }
-    for (const [k, v] of Object.entries(envOverrides)) {
-      if (v !== undefined) {
-        env[k] = v;
-      }
-    }
+    const env = buildSpawnEnv(envOverrides);
 
     const transport = new StdioClientTransport({
       command: process.execPath,
@@ -80,7 +95,7 @@ export class McpStdioTestClient {
     }
 
     const client = new Client(
-      { name: "aegis402-e2e-client", version: "0.1.0" },
+      { name: "znr402-e2e-client", version: "0.1.0" },
       { capabilities: {} }
     );
 
@@ -171,15 +186,7 @@ export async function runRawStdioJsonRpcSession(
   timeoutMs = 15_000
 ): Promise<RawStdioSessionResult> {
   const cliPath = getCliPath();
-  const env: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env)) {
-    if (v !== undefined && !k.startsWith("AEGIS402_") && k !== "SOLANA_RPC_URL") {
-      env[k] = v;
-    }
-  }
-  for (const [k, v] of Object.entries(envOverrides)) {
-    if (v !== undefined) env[k] = v;
-  }
+  const env = buildSpawnEnv(envOverrides);
 
   return new Promise<RawStdioSessionResult>((resolve, reject) => {
     const child = spawn(process.execPath, [cliPath], {

@@ -1,18 +1,18 @@
 {
-  "name": "aegis402-monorepo",
+  "name": "znr402-monorepo",
   "version": "0.1.0",
   "private": true,
-  "description": "On-chain Rust firewall & MCP adapter stopping prompt-injection wallet drains for x402 AI agents on Solana.",
+  "description": "ZNR402 — On-chain Rust surge-clamping firewall & MCP adapter stopping prompt-injection wallet drains for x402 AI agents on Solana.",
   "scripts": {
     "anchor:build": "pnpm --dir anchor run build || (cd anchor && anchor build)",
     "anchor:test": "cd anchor && anchor test",
-    "mcp:build": "pnpm --filter @aegis402/mcp build",
-    "mcp:test": "pnpm --filter @aegis402/mcp test",
-    "web:dev": "pnpm --filter @aegis402/web dev",
-    "web:build": "pnpm --filter @aegis402/web build",
-    "web:typecheck": "pnpm --filter @aegis402/web typecheck",
-    "web:lint": "pnpm --filter @aegis402/web lint",
-    "web:test": "pnpm --filter @aegis402/web test"
+    "mcp:build": "pnpm --filter @znr402/mcp build",
+    "mcp:test": "pnpm --filter @znr402/mcp test",
+    "web:dev": "pnpm --filter @znr402/web dev",
+    "web:build": "pnpm --filter @znr402/web build",
+    "web:typecheck": "pnpm --filter @znr402/web typecheck",
+    "web:lint": "pnpm --filter @znr402/web lint",
+    "web:test": "pnpm --filter @znr402/web test"
   },
   "pnpm": {
     "overrides": {
@@ -21,5 +21,6 @@
   },
   "engines": {
     "node": ">=20.0.0"
-  }
+  },
+  "packageManager": "pnpm@10.24.0+sha512.01ff8ae71b4419903b65c60fb2dc9d34cf8bb6e06d03bde112ef38f7a34d6904c424ba66bea5cdcf12890230bf39f9580473140ed9c946fef328b6e5238a345a"
 }

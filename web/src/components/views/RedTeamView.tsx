@@ -5,7 +5,6 @@ import type { WorkspaceSection } from "@/components/layout/AppSidebar";
 import { QuarantineQueueList } from "@/components/redteam/QuarantineQueueList";
 import { RedTeamEvidenceList } from "@/components/redteam/RedTeamEvidenceList";
 import { SocIncidentList } from "@/components/redteam/SocIncidentList";
-import { VoiceAlertToast } from "@/components/redteam/VoiceAlertToast";
 import { VoiceKillSwitchHud } from "@/components/redteam/VoiceKillSwitchHud";
 import { Button } from "@/components/ui/Button";
 import { TxFeedbackBanner } from "@/components/ui/TxFeedbackBanner";
@@ -287,7 +286,7 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
       </div>
 
       <TxFeedbackBanner
-        error={arenaError ?? actionError}
+        error={arenaError ?? actionError ?? vaultNameError}
         pendingMessage={
           voiceListening ? rt.voiceListening : running ? phaseLabel : null
         }
@@ -465,16 +464,6 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
       />
 
       <SocIncidentList incidents={socIncidents} storage={socStorage} />
-
-      <VoiceAlertToast
-        suppressed={voiceHudOpen}
-        canTriggerKillSwitch={
-          isVaultInitialized && !isFrozen && canSignAnchorTransactions
-        }
-        onOpenKillSwitch={() => {
-          void triggerFailClosedVoiceKillSwitch();
-        }}
-      />
 
       <VoiceKillSwitchHud
         open={voiceHudOpen}

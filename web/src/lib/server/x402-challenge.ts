@@ -32,7 +32,9 @@ function deriveChallengeHmacKey(
   assets: FaucetRuntimeAssets,
   envOverride: NodeJS.ProcessEnv = process.env,
 ): Buffer {
-  const customSecret = envOverride.AEGIS402_X402_CHALLENGE_SECRET?.trim();
+  const customSecret =
+    envOverride.ZNR402_X402_CHALLENGE_SECRET?.trim() ||
+    envOverride.AEGIS402_X402_CHALLENGE_SECRET?.trim();
   const hasher = createHash("sha256").update(HMAC_KEY_DOMAIN_TAG, "utf8");
   if (customSecret && customSecret.length > 0) {
     hasher.update(customSecret, "utf8");

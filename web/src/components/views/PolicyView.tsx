@@ -17,8 +17,12 @@ import { validatePolicyFormInput } from "@/lib/policy-form";
 export function PolicyView() {
   const { locale, m } = useI18n();
   const p = m.policy;
-  const { connected, canSignAnchorTransactions, openConnectModal } =
-    useOwnerWallet();
+  const {
+    connected,
+    canSignAnchorTransactions,
+    vaultNameError,
+    openConnectModal,
+  } = useOwnerWallet();
 
   const {
     faucetMeta,
@@ -126,7 +130,7 @@ export function PolicyView() {
             variant="primary"
             size="sm"
             loading={isSaving}
-            disabled={actionPending !== null}
+            disabled={Boolean(vaultNameError) || actionPending !== null}
             onClick={() => {
               void handleSubmit();
             }}
@@ -146,7 +150,7 @@ export function PolicyView() {
 
       <TxFeedbackBanner
         className="mt-6"
-        error={validationError ?? actionError}
+        error={validationError ?? actionError ?? vaultNameError}
         statusMessage={lastSignature ? lastActionLabel : null}
         signature={lastSignature}
       />

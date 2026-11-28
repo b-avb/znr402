@@ -1,6 +1,9 @@
 {
+  "name": "znr402-anchor",
+  "private": true,
   "type": "commonjs",
   "scripts": {
+    "build": "anchor build",
     "lint:fix": "prettier */*.js \"*/**/*{.js,.ts}\" -w",
     "lint": "prettier */*.js \"*/**/*{.js,.ts}\" --check"
   },

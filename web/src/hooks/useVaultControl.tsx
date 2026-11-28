@@ -9,6 +9,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { PUBLIC_APP_CONFIG } from "@/config/env";
@@ -64,6 +65,8 @@ export interface ResolveQuarantineInput {
   readonly proposedRecipient: PublicKey;
   readonly approve: boolean;
   readonly freezeAgentOnReject: boolean;
+  readonly invoiceHash?: Uint8Array;
+  readonly paymentReceipt?: PublicKey;
 }
 
 export interface VaultControlContextValue {
@@ -84,10 +87,11 @@ export interface VaultControlContextValue {
   readonly lastSignature: string | null;
   readonly lastActionLabel: string | null;
   readonly clearActionFeedback: () => void;
+  readonly syncSessionAgentAddress?: (nextPubkeyBase58: string) => void;
   readonly refreshVaultState: () => Promise<void>;
   readonly initializeVault: (override?: Partial<PolicyDraftInput>) => Promise<void>;
   readonly mintJudgeDusdc: () => Promise<void>;
-  readonly setVaultFreeze: (nextFrozen: boolean) => Promise<void>;
+  readonly setVaultFreeze: (nextFrozen: boolean) => Promise<string | null>;
   readonly updateVaultPolicy: (input: PolicyDraftInput) => Promise<void>;
   readonly withdrawToOwner: (amountRaw: bigint) => Promise<void>;
   readonly resolveQuarantine: (input: ResolveQuarantineInput) => Promise<string | null>;
@@ -139,10 +143,17 @@ export function VaultControlProvider({
   const [lastSignature, setLastSignature] = useState<string | null>(null);
   const [lastActionLabel, setLastActionLabel] = useState<string | null>(null);
 
+  const actionLockRef = useRef<boolean>(false);
+  const prevOwnerReloadKeyRef = useRef<string | null>(null);
+
   useEffect(() => {
     setSessionAgentAddress(
       getOrCreateAgentSessionKeypair().publicKey.toBase58(),
     );
+  }, []);
+
+  const syncSessionAgentAddress = useCallback((nextPubkeyBase58: string) => {
+    setSessionAgentAddress(nextPubkeyBase58);
   }, []);
 
   useEffect(() => {
@@ -168,6 +179,7 @@ export function VaultControlProvider({
 
   useEffect(() => {
     if (!connected || !ownerPublicKey || !vaultPreview) {
+      prevOwnerReloadKeyRef.current = null;
       setOnChainPolicy(null);
       setVaultDusdcRaw(null);
       setOwnerDusdcRaw(null);
@@ -176,51 +188,72 @@ export function VaultControlProvider({
     }
 
     let cancelled = false;
-    setVaultLoading(true);
+    let unsubscribe: (() => void) | null = null;
+    const ownerReloadKey = `${ownerPublicKey.toBase58()}:${reloadNonce}`;
+    const shouldLoadImmediately =
+      prevOwnerReloadKeyRef.current !== ownerReloadKey;
+    prevOwnerReloadKeyRef.current = ownerReloadKey;
 
-    fetchVaultOnChainSnapshot({
-      connection,
-      ownerPublicKey,
-      vaultPreview,
-      fallbackMint: faucetMeta.dusdcMint,
-    })
-      .then((snapshot) => {
-        if (!cancelled) {
-          setOnChainPolicy(snapshot.onChainPolicy);
-          setVaultDusdcRaw(snapshot.vaultDusdcRaw);
-          setOwnerDusdcRaw(snapshot.ownerDusdcRaw);
-        }
+    const executeLoadAndSubscribe = () => {
+      if (cancelled) {
+        return;
+      }
+      setVaultLoading(true);
+
+      fetchVaultOnChainSnapshot({
+        connection,
+        ownerPublicKey,
+        vaultPreview,
+        fallbackMint: faucetMeta.dusdcMint,
       })
-      .catch(() => {
-        if (!cancelled) {
-          setOnChainPolicy(null);
-          setVaultDusdcRaw(null);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setVaultLoading(false);
-        }
+        .then((snapshot) => {
+          if (!cancelled) {
+            setOnChainPolicy(snapshot.onChainPolicy);
+            setVaultDusdcRaw(snapshot.vaultDusdcRaw);
+            setOwnerDusdcRaw(snapshot.ownerDusdcRaw);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setOnChainPolicy(null);
+            setVaultDusdcRaw(null);
+          }
+        })
+        .finally(() => {
+          if (!cancelled) {
+            setVaultLoading(false);
+          }
+        });
+
+      unsubscribe = subscribeVaultOnChainAccounts({
+        connection,
+        vaultPreview,
+        onPolicyChange: (policy) => {
+          if (!cancelled) {
+            setOnChainPolicy(policy);
+          }
+        },
+        onVaultBalanceChange: (amount) => {
+          if (!cancelled) {
+            setVaultDusdcRaw(amount);
+          }
+        },
       });
+    };
 
-    const unsubscribe = subscribeVaultOnChainAccounts({
-      connection,
-      vaultPreview,
-      onPolicyChange: (policy) => {
-        if (!cancelled) {
-          setOnChainPolicy(policy);
-        }
-      },
-      onVaultBalanceChange: (amount) => {
-        if (!cancelled) {
-          setVaultDusdcRaw(amount);
-        }
-      },
-    });
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    if (shouldLoadImmediately) {
+      executeLoadAndSubscribe();
+    } else {
+      debounceTimer = setTimeout(executeLoadAndSubscribe, 220);
+    }
 
     return () => {
       cancelled = true;
-      unsubscribe();
+      if (debounceTimer !== null) {
+        clearTimeout(debounceTimer);
+      }
+      unsubscribe?.();
     };
   }, [
     connected,
@@ -233,8 +266,32 @@ export function VaultControlProvider({
 
   const refreshVaultState = useCallback(async () => {
     setReloadNonce((prev) => prev + 1);
-    await refreshSolBalance();
-  }, [refreshSolBalance]);
+    const snapshotTask =
+      connected && ownerPublicKey && vaultPreview
+        ? fetchVaultOnChainSnapshot({
+            connection,
+            ownerPublicKey,
+            vaultPreview,
+            fallbackMint: faucetMeta.dusdcMint,
+          })
+            .then((snapshot) => {
+              setOnChainPolicy(snapshot.onChainPolicy);
+              setVaultDusdcRaw(snapshot.vaultDusdcRaw);
+              setOwnerDusdcRaw(snapshot.ownerDusdcRaw);
+            })
+            .catch(() => {
+              // Keep existing state if transient refresh fails.
+            })
+        : Promise.resolve();
+    await Promise.all([refreshSolBalance(), snapshotTask]);
+  }, [
+    connected,
+    ownerPublicKey,
+    vaultPreview,
+    connection,
+    faucetMeta.dusdcMint,
+    refreshSolBalance,
+  ]);
 
   const clearActionFeedback = useCallback(() => {
     setActionError(null);
@@ -264,9 +321,10 @@ export function VaultControlProvider({
       label: string,
       buildTx: () => Transaction,
     ): Promise<string | null> => {
-      if (!ownerPublicKey) {
+      if (!ownerPublicKey || actionLockRef.current) {
         return null;
       }
+      actionLockRef.current = true;
       setActionPending(kind);
       setActionError(null);
       try {
@@ -285,6 +343,7 @@ export function VaultControlProvider({
         setActionError(formatBlockchainError(err, locale));
         return null;
       } finally {
+        actionLockRef.current = false;
         setActionPending(null);
       }
     },
@@ -354,6 +413,10 @@ export function VaultControlProvider({
       setActionError(va.errConnectFirst);
       return;
     }
+    if (actionLockRef.current) {
+      return;
+    }
+    actionLockRef.current = true;
     setActionPending("faucet");
     setActionError(null);
     try {
@@ -368,6 +431,7 @@ export function VaultControlProvider({
     } catch (err: unknown) {
       setActionError(formatBlockchainError(err, locale));
     } finally {
+      actionLockRef.current = false;
       setActionPending(null);
     }
   }, [
@@ -380,11 +444,11 @@ export function VaultControlProvider({
   ]);
 
   const setVaultFreeze = useCallback(
-    async (nextFrozen: boolean) => {
+    async (nextFrozen: boolean): Promise<string | null> => {
       if (!ownerPublicKey || !vaultPreview) {
-        return;
+        return null;
       }
-      await runOwnerTxAction(
+      return runOwnerTxAction(
         "freeze",
         nextFrozen ? va.vaultFrozen : va.vaultUnfrozen,
         () =>
@@ -499,6 +563,8 @@ export function VaultControlProvider({
             destinationTokenAccount: destinationAta,
             approve: input.approve,
             freezeAgentOnReject: input.freezeAgentOnReject,
+            paymentReceipt: input.paymentReceipt,
+            invoiceHash: input.invoiceHash,
             programId: PUBLIC_APP_CONFIG.aegisProgramId,
           }),
         );
@@ -566,6 +632,7 @@ export function VaultControlProvider({
       lastSignature,
       lastActionLabel,
       clearActionFeedback,
+      syncSessionAgentAddress,
       refreshVaultState,
       initializeVault,
       mintJudgeDusdc,
@@ -589,6 +656,7 @@ export function VaultControlProvider({
       lastSignature,
       lastActionLabel,
       clearActionFeedback,
+      syncSessionAgentAddress,
       refreshVaultState,
       initializeVault,
       mintJudgeDusdc,

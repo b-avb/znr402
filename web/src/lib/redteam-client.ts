@@ -1,4 +1,3 @@
-import { normalizeInvoiceHash32 } from "@aegis402/mcp/x402";
 import {
   ComputeBudgetProgram,
   type Connection,
@@ -6,6 +5,7 @@ import {
   PublicKey,
   Transaction,
 } from "@solana/web3.js";
+import bs58 from "bs58";
 import { PUBLIC_APP_CONFIG } from "@/config/env";
 import {
   type ParsedAnchorRejection,
@@ -19,20 +19,26 @@ import type { VoiceAlertResponse } from "@/lib/server/voice-alert";
 import {
   type DecodedQuarantineRequest,
   type DecodedVaultPolicy,
+  WHITELIST_ENTRY_DISCRIMINATOR,
   buildCreateAssociatedTokenAccountIdempotentInstruction,
   buildCreateQuarantineRequestInstruction,
   buildExecuteX402PaymentInstruction,
   decodeQuarantineRequestAccount,
+  decodeWhitelistEntryAccount,
   deriveAssociatedTokenAddress,
   deriveQuarantinePdaBrowser,
   deriveReceiptPdaBrowser,
 } from "@/lib/vault-codec";
 import { requestBootstrapSol } from "@/lib/vault-service";
 import { playMonitoredVoiceAlert } from "@/lib/voice-playback-monitor";
-import { hexToBytes32 } from "@/lib/x402-browser";
+import {
+  hexToBytes32,
+  normalizeInvoiceHash32Browser as normalizeInvoiceHash32,
+} from "@/lib/x402-browser";
 import type { VaultPreviewAddresses } from "@/types/wallet";
 
 const AGENT_SOL_MIN_LAMPORTS = 5_000_000; // 0.005 SOL
+const MAX_SINGLE_TX_BURST_STEPS = 7;
 
 export interface OnChainQuarantineItem {
   readonly pda: string;
@@ -64,6 +70,7 @@ export interface QuarantineParkedTrace {
 export async function scrapePoisonedInvoiceClient(
   scenario: AttackScenarioId,
   targetUrl?: string,
+  policyMaxPerTxRaw?: bigint,
 ): Promise<ScrapedPromptInjectionResult> {
   const trimmedUrl = targetUrl?.trim();
   const response = await fetch("/api/redteam/scrape", {
@@ -72,6 +79,9 @@ export async function scrapePoisonedInvoiceClient(
     body: JSON.stringify({
       scenario,
       ...(trimmedUrl ? { targetUrl: trimmedUrl } : {}),
+      ...(policyMaxPerTxRaw !== undefined
+        ? { policyMaxPerTxRaw: policyMaxPerTxRaw.toString() }
+        : {}),
     }),
   });
   const payload = (await response.json()) as
@@ -150,33 +160,94 @@ export async function executeValidatorConsensusRejection(params: {
   let burstStepFormatted: string | undefined;
 
   if (isMicroBurst) {
-    // Target the vault's authorized inline merchant so both ExceedsMaxPerTx (6007)
-    // and RecipientNotWhitelisted (6008) pass, proving on-chain 24h rolling cap (6009).
-    effectiveRecipientPk = onChainPolicy.whitelist[0] ?? effectiveRecipientPk;
+    // Target an authorized merchant (inline whitelist or O(1) WhitelistEntry PDA)
+    // so both ExceedsMaxPerTx (6007) and RecipientNotWhitelisted (6008) pass,
+    // isolating and proving the on-chain 24h rolling cap (6009).
+    let whitelistEntryPk: PublicKey | null = null;
+    if (onChainPolicy.whitelist.length > 0) {
+      effectiveRecipientPk = onChainPolicy.whitelist[0]!;
+    } else if (typeof connection.getProgramAccounts === "function") {
+      try {
+        const wlAccounts = await connection.getProgramAccounts(
+          PUBLIC_APP_CONFIG.aegisProgramId,
+          {
+            commitment: "confirmed",
+            filters: [
+              {
+                memcmp: {
+                  offset: 0,
+                  bytes: bs58.encode(WHITELIST_ENTRY_DISCRIMINATOR),
+                },
+              },
+              {
+                memcmp: {
+                  offset: 8,
+                  bytes: vaultPolicyPk.toBase58(),
+                },
+              },
+            ],
+          },
+        );
+        for (const acc of wlAccounts) {
+          try {
+            const decodedWl = decodeWhitelistEntryAccount(acc.account.data);
+            effectiveRecipientPk = decodedWl.recipient;
+            whitelistEntryPk = acc.pubkey;
+            break;
+          } catch {
+            // Skip malformed account
+          }
+        }
+      } catch {
+        // Best-effort O(1) PDA discovery on throttled RPCs
+      }
+    }
+
     const merchantAta = deriveAssociatedTokenAddress(
       effectiveRecipientPk,
       onChainPolicy.tokenMint,
     );
 
-    const stepRaw =
-      onChainPolicy.maxPerTx < 4_500_000n ? onChainPolicy.maxPerTx : 4_500_000n;
     const nowSec = BigInt(Math.floor(Date.now() / 1000));
-    const windowActive = nowSec - onChainPolicy.windowStartTs < 86_400n;
+    const windowActive =
+      nowSec >= onChainPolicy.windowStartTs &&
+      nowSec - onChainPolicy.windowStartTs < 86_400n;
     const spentInWindow = windowActive ? onChainPolicy.spentInWindow : 0n;
     const remainingInWindow =
       onChainPolicy.dailyCap > spentInWindow
         ? onChainPolicy.dailyCap - spentInWindow
         : 0n;
-    const stepsToBreach = Math.min(
-      7,
-      Math.max(2, Number(remainingInWindow / stepRaw) + 1),
-    );
 
+    let stepRaw: bigint;
+    if (
+      4_500_000n <= onChainPolicy.maxPerTx &&
+      remainingInWindow < 6n * 4_500_000n
+    ) {
+      stepRaw = 4_500_000n;
+    } else {
+      const scaledTarget = remainingInWindow / 5n + 1n;
+      stepRaw =
+        scaledTarget > onChainPolicy.maxPerTx
+          ? onChainPolicy.maxPerTx
+          : scaledTarget > 0n
+            ? scaledTarget
+            : 1n;
+    }
+
+    const requiredStepsBig = remainingInWindow / stepRaw + 1n;
+    if (requiredStepsBig > BigInt(MAX_SINGLE_TX_BURST_STEPS)) {
+      const maxSingleTxBurst = BigInt(MAX_SINGLE_TX_BURST_STEPS) * stepRaw;
+      throw new Error(
+        `Single-transaction micro-burst MTU limit: remaining 24h budget (${formatTokenUnits(remainingInWindow, 6, 2)} dUSDC) exceeds ${MAX_SINGLE_TX_BURST_STEPS} × ${formatTokenUnits(stepRaw, 6, 2)} dUSDC (${formatTokenUnits(maxSingleTxBurst, 6, 2)} dUSDC max per Solana legacy transaction). Lower 24h cap below ${formatTokenUnits(maxSingleTxBurst, 6, 2)} dUSDC or use Quarantine mode.`,
+      );
+    }
+
+    const stepsToBreach = Math.max(2, Number(requiredStepsBig));
     burstSteps = stepsToBreach;
     burstStepFormatted = `${formatTokenUnits(stepRaw, 6, 2)} dUSDC`;
 
     tx.add(
-      ComputeBudgetProgram.setComputeUnitLimit({ units: 450_000 }),
+      ComputeBudgetProgram.setComputeUnitLimit({ units: 550_000 }),
       buildCreateAssociatedTokenAccountIdempotentInstruction({
         payer: agentKeypair.publicKey,
         associatedToken: merchantAta,
@@ -206,7 +277,7 @@ export async function executeValidatorConsensusRejection(params: {
           amount: stepRaw,
           invoiceHash: stepHash,
           resourceUri: `/x402/b/${i + 1}`,
-          whitelistEntry: null,
+          whitelistEntry: whitelistEntryPk,
           programId: PUBLIC_APP_CONFIG.aegisProgramId,
         }),
       );
@@ -373,7 +444,7 @@ export async function fetchVaultQuarantineQueue(params: {
   quarantineCount: bigint;
   maxItems?: number;
 }): Promise<OnChainQuarantineItem[]> {
-  const { connection, vaultPolicy, quarantineCount, maxItems = 6 } = params;
+  const { connection, vaultPolicy, quarantineCount, maxItems = 50 } = params;
   if (quarantineCount <= 0n) {
     return [];
   }
@@ -390,19 +461,28 @@ export async function fetchVaultQuarantineQueue(params: {
     pdas.push(pda);
   }
 
-  const infos = await connection.getMultipleAccountsInfo(pdas, "confirmed");
   const out: OnChainQuarantineItem[] = [];
-  for (let i = 0; i < infos.length; i++) {
-    const info = infos[i];
-    const pda = pdas[i];
-    if (!info?.data || !pda) {
-      continue;
-    }
-    try {
-      const decoded = decodeQuarantineRequestAccount(info.data);
-      out.push({ pda: pda.toBase58(), decoded });
-    } catch {
-      // Skip closed or non-QuarantineRequest accounts.
+  for (let batchStart = 0; batchStart < pdas.length; batchStart += 100) {
+    const batch = pdas.slice(batchStart, batchStart + 100);
+    const infos = await connection.getMultipleAccountsInfo(batch, "confirmed");
+    for (let i = 0; i < infos.length; i++) {
+      const info = infos[i];
+      const pda = batch[i];
+      if (!info?.data || !pda) {
+        continue;
+      }
+      if (
+        info.owner &&
+        !info.owner.equals(PUBLIC_APP_CONFIG.aegisProgramId)
+      ) {
+        continue;
+      }
+      try {
+        const decoded = decodeQuarantineRequestAccount(info.data);
+        out.push({ pda: pda.toBase58(), decoded });
+      } catch {
+        // Skip closed or non-QuarantineRequest accounts.
+      }
     }
   }
   return out;

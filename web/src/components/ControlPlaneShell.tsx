@@ -6,6 +6,7 @@ import {
   AppSidebar,
   type WorkspaceSection,
 } from "@/components/layout/AppSidebar";
+import { VoiceAlertToast } from "@/components/redteam/VoiceAlertToast";
 import { Button } from "@/components/ui/Button";
 import { LanguageSwitcher } from "@/components/ui/LanguageSwitcher";
 import { AddressesView } from "@/components/views/AddressesView";
@@ -16,15 +17,23 @@ import { RedTeamView } from "@/components/views/RedTeamView";
 import { SecurityView } from "@/components/views/SecurityView";
 import { ConnectWalletModal } from "@/components/wallet/ConnectWalletModal";
 import { useOwnerWallet } from "@/hooks/useOwnerWallet";
+import { useVaultControl } from "@/hooks/useVaultControl";
 import { useI18n } from "@/i18n";
 import { shortenAddress } from "@/lib/format";
+import { requestGlobalVoiceKillSwitch } from "@/lib/voice-playback-monitor";
 
 export function ControlPlaneShell() {
   const [activeSection, setActiveSection] =
     useState<WorkspaceSection>("overview");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  const { connected, address, openConnectModal } = useOwnerWallet();
+  const {
+    connected,
+    address,
+    canSignAnchorTransactions,
+    openConnectModal,
+  } = useOwnerWallet();
+  const { isVaultInitialized, onChainPolicy } = useVaultControl();
   const { m } = useI18n();
 
   return (
@@ -37,46 +46,57 @@ export function ControlPlaneShell() {
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-14 items-center justify-between border-b border-white/[0.06] px-5 sm:px-8 lg:px-10">
-          <div className="flex items-center gap-2.5 text-[13px]">
+        <header className="flex h-14 items-center justify-between gap-2 border-b border-white/[0.06] px-3 sm:gap-3 sm:px-8 lg:px-10">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 text-[13px] sm:gap-2.5">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label={m.shell.openNavigation}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100 md:hidden"
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100 md:hidden"
             >
               <Menu className="h-4 w-4" aria-hidden="true" />
             </button>
 
-            <span className="text-zinc-500">Aegis402</span>
-            <span className="text-zinc-700" aria-hidden="true">
+            <span className="hidden text-zinc-500 sm:inline">ZNR402</span>
+            <span
+              className="hidden text-zinc-700 sm:inline"
+              aria-hidden="true"
+            >
               /
             </span>
-            <span className="font-medium text-zinc-200">
+            <span className="min-w-0 truncate font-medium text-zinc-200">
               {m.sections[activeSection]}
             </span>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-3">
             <LanguageSwitcher />
-            <span className="h-3.5 w-px bg-white/[0.08]" aria-hidden="true" />
+            <span
+              className="hidden h-3.5 w-px bg-white/[0.08] sm:inline-block"
+              aria-hidden="true"
+            />
             {connected && address ? (
-              <span className="font-mono text-[12px] text-zinc-400">
+              <span className="font-mono text-[11px] text-zinc-400 sm:text-[12px]">
                 {shortenAddress(address, 4)}
               </span>
             ) : activeSection !== "overview" ? (
-              <Button variant="secondary" size="sm" onClick={openConnectModal}>
+              <Button
+                variant="secondary"
+                size="sm"
+                className="px-2 text-[11px] sm:px-2.5 sm:text-[12px]"
+                onClick={openConnectModal}
+              >
                 {m.shell.connect}
               </Button>
             ) : (
-              <span className="font-mono text-[12px] text-zinc-600">
+              <span className="font-mono text-[11px] text-zinc-600 sm:text-[12px]">
                 {m.shell.devnet}
               </span>
             )}
           </div>
         </header>
 
-        <main className="flex-1 px-5 py-8 sm:px-8 sm:py-10 lg:px-12 lg:py-12">
+        <main className="flex-1 px-4 py-8 sm:px-8 sm:py-10 lg:px-12 lg:py-12">
           {activeSection === "overview" ? (
             <OverviewView onNavigate={setActiveSection} />
           ) : activeSection === "payments" ? (
@@ -92,6 +112,19 @@ export function ControlPlaneShell() {
           )}
         </main>
       </div>
+
+      <VoiceAlertToast
+        canTriggerKillSwitch={
+          connected &&
+          isVaultInitialized &&
+          !Boolean(onChainPolicy?.isFrozen) &&
+          canSignAnchorTransactions
+        }
+        onOpenKillSwitch={() => {
+          requestGlobalVoiceKillSwitch();
+          setActiveSection("redteam");
+        }}
+      />
 
       <ConnectWalletModal />
     </div>

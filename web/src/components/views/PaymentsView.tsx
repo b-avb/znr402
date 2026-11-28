@@ -38,6 +38,7 @@ export function PaymentsView({ onNavigate }: PaymentsViewProps) {
     remainingDailyFormatted,
     actionPending,
     actionError,
+    syncSessionAgentAddress,
     initializeVault,
     mintJudgeDusdc,
     setVaultFreeze,
@@ -70,7 +71,10 @@ export function PaymentsView({ onNavigate }: PaymentsViewProps) {
           </Button>
         </div>
 
-        <McpIntegrationDisclosure activeVaultPolicy={activeVaultPolicy} />
+        <McpIntegrationDisclosure
+          activeVaultPolicy={activeVaultPolicy}
+          onSessionKeyRotated={(pk) => syncSessionAgentAddress?.(pk)}
+        />
       </div>
     );
   }
@@ -213,7 +217,7 @@ export function PaymentsView({ onNavigate }: PaymentsViewProps) {
       </div>
 
       <TxFeedbackBanner
-        error={paymentError ?? actionError}
+        error={paymentError ?? actionError ?? vaultNameError}
         pendingMessage={settling ? phaseLabel : null}
         statusMessage={
           trace
@@ -263,7 +267,10 @@ export function PaymentsView({ onNavigate }: PaymentsViewProps) {
         refreshTrigger={trace?.signature ?? null}
       />
 
-      <McpIntegrationDisclosure activeVaultPolicy={activeVaultPolicy} />
+      <McpIntegrationDisclosure
+        activeVaultPolicy={activeVaultPolicy}
+        onSessionKeyRotated={(pk) => syncSessionAgentAddress?.(pk)}
+      />
     </div>
   );
 }

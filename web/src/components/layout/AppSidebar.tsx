@@ -67,7 +67,7 @@ function SidebarContent({
         <div className="flex items-center gap-2.5">
           <AegisLogo className="h-[18px] w-[18px] text-zinc-100" />
           <span className="text-[14px] font-semibold tracking-[-0.015em] text-zinc-100">
-            Aegis402
+            ZNR402
           </span>
         </div>
 
@@ -195,7 +195,7 @@ export function AppSidebar({
 
       {mobileOpen ? (
         <div
-          className="fixed inset-0 z-40 flex bg-black/65 backdrop-blur-xs md:hidden"
+          className="fixed inset-0 z-40 flex bg-black/65 backdrop-blur-sm md:hidden"
           onMouseDown={(event) => {
             if (event.target === event.currentTarget) {
               onCloseMobile();

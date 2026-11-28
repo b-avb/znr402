@@ -56,12 +56,16 @@ export function parseTokenUnits(
   decimals = 6,
 ): bigint | null {
   const trimmed = input.trim();
-  if (!/^\d+(?:\.\d+)?$/.test(trimmed)) {
+  const normalized =
+    trimmed.includes(",") && !trimmed.includes(".")
+      ? trimmed.replace(",", ".")
+      : trimmed;
+  if (!/^\d+(?:\.\d+)?$/.test(normalized)) {
     return null;
   }
 
   const safeDecimals = Math.max(0, Math.min(18, Math.trunc(decimals)));
-  const [wholePart = "0", fractionPart = ""] = trimmed.split(".");
+  const [wholePart = "0", fractionPart = ""] = normalized.split(".");
   if (fractionPart.length > safeDecimals) {
     return null;
   }

@@ -27,10 +27,132 @@ export type ReceiptVerificationResult =
       readonly error: string;
     };
 
+function verifySettlementTransactionBinding(params: {
+  tx: NonNullable<Awaited<ReturnType<Connection["getTransaction"]>>>;
+  programId: PublicKey;
+  proofReceiptPdaPk: PublicKey;
+  agentSigner: PublicKey;
+}): boolean {
+  const { tx, programId, proofReceiptPdaPk, agentSigner } = params;
+  if (!tx.meta || tx.meta.err !== null) {
+    return false;
+  }
+
+  const message = tx.transaction.message as unknown as {
+    staticAccountKeys?: PublicKey[];
+    accountKeys?: Array<PublicKey | { pubkey: PublicKey; signer?: boolean; writable?: boolean }>;
+    header?: {
+      numRequiredSignatures: number;
+      numReadonlySignedAccounts: number;
+      numReadonlyUnsignedAccounts: number;
+    };
+    isAccountSigner?: (index: number) => boolean;
+    isAccountWritable?: (index: number) => boolean;
+    compiledInstructions?: Array<{
+      programIdIndex: number;
+      accountKeyIndexes: number[];
+    }>;
+    instructions?: Array<{
+      programIdIndex: number;
+      accounts: number[];
+    }>;
+  };
+
+  const loadedWritable = tx.meta.loadedAddresses?.writable ?? [];
+  const loadedReadonly = tx.meta.loadedAddresses?.readonly ?? [];
+
+  const rawStatic =
+    message.staticAccountKeys ??
+    (message.accountKeys ?? []).map((entry) =>
+      "pubkey" in entry ? entry.pubkey : entry,
+    );
+  const allKeys: PublicKey[] = [
+    ...rawStatic,
+    ...loadedWritable,
+    ...loadedReadonly,
+  ];
+  if (allKeys.length === 0) {
+    return false;
+  }
+
+  const isSignerAt = (idx: number): boolean => {
+    if (typeof message.isAccountSigner === "function") {
+      return message.isAccountSigner(idx);
+    }
+    const rawEntry = message.accountKeys?.[idx];
+    if (rawEntry && "signer" in rawEntry && typeof rawEntry.signer === "boolean") {
+      return rawEntry.signer;
+    }
+    const numSigs = message.header?.numRequiredSignatures ?? 0;
+    return idx >= 0 && idx < numSigs;
+  };
+
+  const isWritableAt = (idx: number): boolean => {
+    if (typeof message.isAccountWritable === "function") {
+      return message.isAccountWritable(idx);
+    }
+    const rawEntry = message.accountKeys?.[idx];
+    if (
+      rawEntry &&
+      "writable" in rawEntry &&
+      typeof rawEntry.writable === "boolean"
+    ) {
+      return rawEntry.writable;
+    }
+    const header = message.header;
+    if (!header) {
+      return false;
+    }
+    if (idx < rawStatic.length) {
+      if (idx < header.numRequiredSignatures) {
+        return (
+          idx < header.numRequiredSignatures - header.numReadonlySignedAccounts
+        );
+      }
+      return idx < rawStatic.length - header.numReadonlyUnsignedAccounts;
+    }
+    return idx < rawStatic.length + loadedWritable.length;
+  };
+
+  const agentIdx = allKeys.findIndex((k) => k.equals(agentSigner));
+  if (agentIdx < 0 || !isSignerAt(agentIdx)) {
+    return false;
+  }
+
+  const receiptIdx = allKeys.findIndex((k) => k.equals(proofReceiptPdaPk));
+  if (receiptIdx < 0 || !isWritableAt(receiptIdx)) {
+    return false;
+  }
+
+  const outerIxs: Array<{ programIdIndex: number; accounts: number[] }> = [
+    ...(message.compiledInstructions ?? []).map((ix) => ({
+      programIdIndex: ix.programIdIndex,
+      accounts: ix.accountKeyIndexes,
+    })),
+    ...(message.instructions ?? []),
+  ];
+  const innerIxs: Array<{ programIdIndex: number; accounts: number[] }> = (
+    tx.meta.innerInstructions ?? []
+  ).flatMap((group) => group.instructions ?? []);
+
+  const allIxs = [...outerIxs, ...innerIxs];
+  const invokesProgramWithWritableReceipt = allIxs.some((ix) => {
+    const progKey = allKeys[ix.programIdIndex];
+    return (
+      progKey !== undefined &&
+      progKey.equals(programId) &&
+      ix.accounts.includes(receiptIdx)
+    );
+  });
+
+  return invokesProgramWithWritableReceipt;
+}
+
 export async function verifyOnChainPaymentReceipt(params: {
   connection: Connection;
   programId: PublicKey;
   assets: FaucetRuntimeAssets;
+  proofSignature: string;
   proofVaultPolicyPk: PublicKey;
   proofReceiptPdaPk: PublicKey;
   proofAmount: bigint;
@@ -41,6 +163,7 @@ export async function verifyOnChainPaymentReceipt(params: {
     connection,
     programId,
     assets,
+    proofSignature,
     proofVaultPolicyPk,
     proofReceiptPdaPk,
     proofAmount,
@@ -67,7 +190,7 @@ export async function verifyOnChainPaymentReceipt(params: {
       ok: false,
       status: 403,
       code: "INVALID_RECEIPT_OWNER",
-      error: "PaymentReceipt account is not owned by the Aegis402 program.",
+      error: "PaymentReceipt account is not owned by the ZNR402 program.",
     };
   }
 
@@ -165,6 +288,28 @@ export async function verifyOnChainPaymentReceipt(params: {
       code: "RECEIPT_RESOURCE_MISMATCH",
       error:
         "On-chain PaymentReceipt resource_uri does not match this endpoint.",
+    };
+  }
+
+  const confirmedTx = await connection.getTransaction(proofSignature, {
+    commitment: "confirmed",
+    maxSupportedTransactionVersion: 0,
+  });
+  if (
+    !confirmedTx ||
+    !verifySettlementTransactionBinding({
+      tx: confirmedTx,
+      programId,
+      proofReceiptPdaPk,
+      agentSigner: decoded.agentSigner,
+    })
+  ) {
+    return {
+      ok: false,
+      status: 403,
+      code: "INVALID_SETTLEMENT_SIGNATURE",
+      error:
+        "Submitted transaction signature does not match the confirmed PaymentReceipt settlement.",
     };
   }
 

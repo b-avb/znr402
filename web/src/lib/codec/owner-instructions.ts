@@ -1,9 +1,9 @@
-import { deriveVaultAddresses } from "@aegis402/mcp/pda";
+import { deriveVaultAddresses } from "@znr402/mcp/pda";
 import {
   AEGIS402_PROGRAM_ID,
   MAX_VAULT_NAME_BYTES,
   MAX_WHITELIST_LEN,
-} from "@aegis402/mcp/types";
+} from "@znr402/mcp/types";
 import {
   PublicKey,
   SYSVAR_RENT_PUBKEY,

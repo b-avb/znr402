@@ -16,6 +16,21 @@ import { Modal } from "@/components/ui/Modal";
 import { useOwnerWallet } from "@/hooks/useOwnerWallet";
 import { useI18n } from "@/i18n";
 
+function sanitizeWalletInstallUrl(rawUrl: string | undefined): string | null {
+  if (!rawUrl) {
+    return null;
+  }
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export function ConnectWalletModal() {
   const {
     isConnectModalOpen,
@@ -84,7 +99,7 @@ export function ConnectWalletModal() {
       setWalletError(
         m.walletModal.extensionNotInstalled(walletItem.adapter.name),
       );
-      setInstallUrl(walletItem.adapter.url || null);
+      setInstallUrl(sanitizeWalletInstallUrl(walletItem.adapter.url));
       return;
     }
 
@@ -206,7 +221,7 @@ export function ConnectWalletModal() {
                     width={18}
                     height={18}
                     unoptimized
-                    className="h-[18px] w-[18px] shrink-0 rounded-xs"
+                    className="h-[18px] w-[18px] shrink-0 rounded-sm"
                   />
                 ) : (
                   <WalletIcon

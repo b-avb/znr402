@@ -28,6 +28,8 @@ const AEGIS_ERROR_NAMES: Readonly<Record<number, string>> = {
   6024: "InvalidQuarantineRequestId",
   6025: "QuarantineNotResolved",
   6026: "WhitelistVaultMismatch",
+  6027: "InvoiceAlreadySettled",
+  6028: "InvalidQuarantineReason",
 };
 
 const AEGIS_ERROR_MESSAGES = getMessages("en").anchorErrors;

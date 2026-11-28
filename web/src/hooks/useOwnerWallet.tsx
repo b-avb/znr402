@@ -57,6 +57,8 @@ export function OwnerSessionProvider({ children }: OwnerSessionProviderProps) {
   const [balanceError, setBalanceError] = useState<string | null>(null);
   const [refreshNonce, setRefreshNonce] = useState<number>(0);
   const [isConnectModalOpen, setIsConnectModalOpen] = useState<boolean>(false);
+  const [sandboxOverrideExternal, setSandboxOverrideExternal] =
+    useState<boolean>(false);
 
   useEffect(() => {
     const stored = loadActiveSandboxOwnerKeypair();
@@ -93,14 +95,18 @@ export function OwnerSessionProvider({ children }: OwnerSessionProviderProps) {
       // If Pollar is in embedded mode (email/Google/passkey) and the operator
       // also linked a local Policy Co-Signer, keep Pollar authenticated for
       // native Pollar Solana sendPayment + Ramp while allowing Anchor tx signing.
-      if (!isExternalPollar && sandboxKeypair) {
+      // If the user explicitly switched from external Pollar to Sandbox Signer,
+      // honor the Sandbox Signer immediately even while Pollar logout settles.
+      if (sandboxKeypair && (!isExternalPollar || sandboxOverrideExternal)) {
         return {
           connected: true,
           verified: true,
           publicKey: sandboxKeypair.publicKey,
           address: sandboxKeypair.publicKey.toBase58(),
           authSource: "devnet-sandbox" as OwnerAuthSource,
-          providerLabel: `${ws.pollarEmbedded} + Signer`,
+          providerLabel: isExternalPollar
+            ? ws.sandboxOwner
+            : `${ws.pollarEmbedded} + Signer`,
           canSignAnchorTransactions: true,
         };
       }
@@ -150,6 +156,7 @@ export function OwnerSessionProvider({ children }: OwnerSessionProviderProps) {
     pollar.getClient,
     pollarPublicKey,
     sandboxKeypair,
+    sandboxOverrideExternal,
     ws,
   ]);
 
@@ -234,6 +241,7 @@ export function OwnerSessionProvider({ children }: OwnerSessionProviderProps) {
 
   const openPollarLogin = useCallback(() => {
     setIsConnectModalOpen(false);
+    setSandboxOverrideExternal(false);
     deactivateSandboxOwnerKeypair();
     setSandboxKeypair(null);
     if (walletAdapter.connected) {
@@ -251,9 +259,18 @@ export function OwnerSessionProvider({ children }: OwnerSessionProviderProps) {
         // Ignore adapter disconnect errors when switching to Sandbox Signer.
       });
     }
+    if (
+      pollar.isAuthenticated &&
+      pollar.solanaWalletInfo?.custody === "external"
+    ) {
+      setSandboxOverrideExternal(true);
+      pollar.logout();
+    } else {
+      setSandboxOverrideExternal(false);
+    }
     const kp = activateSandboxOwnerKeypair();
     setSandboxKeypair(kp);
-  }, [walletAdapter]);
+  }, [walletAdapter, pollar]);
 
   const openPollarRamp = useCallback(() => {
     pollar.openRampModal();
@@ -264,6 +281,7 @@ export function OwnerSessionProvider({ children }: OwnerSessionProviderProps) {
   }, [pollar]);
 
   const disconnectAll = useCallback(async () => {
+    setSandboxOverrideExternal(false);
     deactivateSandboxOwnerKeypair();
     setSandboxKeypair(null);
     const tasks: Promise<unknown>[] = [];
@@ -283,6 +301,7 @@ export function OwnerSessionProvider({ children }: OwnerSessionProviderProps) {
       }
 
       if (
+        !sandboxOverrideExternal &&
         pollar.isAuthenticated &&
         pollar.verified &&
         pollar.solanaWalletInfo?.custody === "external" &&
@@ -313,7 +332,14 @@ export function OwnerSessionProvider({ children }: OwnerSessionProviderProps) {
 
       throw new Error(ws.signingErrNone);
     },
-    [walletAdapter, pollar, sandboxKeypair, ws.signingErrEmbedded, ws.signingErrNone],
+    [
+      walletAdapter,
+      pollar,
+      sandboxKeypair,
+      sandboxOverrideExternal,
+      ws.signingErrEmbedded,
+      ws.signingErrNone,
+    ],
   );
 
   const contextValue = useMemo<OwnerSessionContextValue>(

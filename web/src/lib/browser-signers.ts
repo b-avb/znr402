@@ -1,18 +1,25 @@
 import { Keypair } from "@solana/web3.js";
 import bs58 from "bs58";
 
-const AGENT_SESSION_STORAGE_KEY = "aegis402:agent_session_key_v1";
-const SANDBOX_OWNER_STORAGE_KEY = "aegis402:sandbox_owner_key_v1";
+const AGENT_SESSION_STORAGE_KEY = "znr402:agent_session_key_v1";
+const LEGACY_AGENT_SESSION_STORAGE_KEY = "aegis402:agent_session_key_v1";
+const SANDBOX_OWNER_STORAGE_KEY = "znr402:sandbox_owner_key_v1";
+const LEGACY_SANDBOX_OWNER_STORAGE_KEY = "aegis402:sandbox_owner_key_v1";
 
 let memoryAgentKeypair: Keypair | null = null;
 let memorySandboxOwnerKeypair: Keypair | null = null;
 
-function readKeypairFromSessionStorage(storageKey: string): Keypair | null {
+function readKeypairFromSessionStorage(
+  storageKey: string,
+  legacyKey: string,
+): Keypair | null {
   if (typeof window === "undefined") {
     return null;
   }
   try {
-    const raw = window.sessionStorage.getItem(storageKey);
+    const raw =
+      window.sessionStorage.getItem(storageKey) ??
+      window.sessionStorage.getItem(legacyKey);
     if (!raw) {
       return null;
     }
@@ -40,12 +47,16 @@ function writeKeypairToSessionStorage(
   }
 }
 
-function removeKeypairFromSessionStorage(storageKey: string): void {
+function removeKeypairFromSessionStorage(
+  storageKey: string,
+  legacyKey: string,
+): void {
   if (typeof window === "undefined") {
     return;
   }
   try {
     window.sessionStorage.removeItem(storageKey);
+    window.sessionStorage.removeItem(legacyKey);
   } catch {
     // Ignore storage removal errors.
   }
@@ -59,7 +70,10 @@ export function getOrCreateAgentSessionKeypair(): Keypair {
   if (memoryAgentKeypair) {
     return memoryAgentKeypair;
   }
-  const stored = readKeypairFromSessionStorage(AGENT_SESSION_STORAGE_KEY);
+  const stored = readKeypairFromSessionStorage(
+    AGENT_SESSION_STORAGE_KEY,
+    LEGACY_AGENT_SESSION_STORAGE_KEY,
+  );
   if (stored) {
     memoryAgentKeypair = stored;
     return stored;
@@ -92,7 +106,10 @@ export function loadActiveSandboxOwnerKeypair(): Keypair | null {
   if (memorySandboxOwnerKeypair) {
     return memorySandboxOwnerKeypair;
   }
-  const stored = readKeypairFromSessionStorage(SANDBOX_OWNER_STORAGE_KEY);
+  const stored = readKeypairFromSessionStorage(
+    SANDBOX_OWNER_STORAGE_KEY,
+    LEGACY_SANDBOX_OWNER_STORAGE_KEY,
+  );
   if (stored) {
     memorySandboxOwnerKeypair = stored;
     return stored;
@@ -121,5 +138,8 @@ export function activateSandboxOwnerKeypair(): Keypair {
 
 export function deactivateSandboxOwnerKeypair(): void {
   memorySandboxOwnerKeypair = null;
-  removeKeypairFromSessionStorage(SANDBOX_OWNER_STORAGE_KEY);
+  removeKeypairFromSessionStorage(
+    SANDBOX_OWNER_STORAGE_KEY,
+    LEGACY_SANDBOX_OWNER_STORAGE_KEY,
+  );
 }

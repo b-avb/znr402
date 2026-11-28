@@ -19,9 +19,9 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Aegis402 — On-Chain Firewall for Autonomous AI Agents",
+  title: "ZNR402 — On-Chain Surge-Clamping Firewall for Autonomous AI Agents",
   description:
-    "Keyless Solana PDA vaults and HTTP 402 payment guardrails that stop prompt-injection wallet drains at the consensus layer.",
+    "Keyless Solana PDA vaults and HTTP 402 payment guardrails that clamp prompt-injection wallet drains in validator consensus.",
 };
 
 interface RootLayoutProps {

@@ -52,6 +52,9 @@ export async function POST(request: Request) {
       scenario: parsed.data.scenario,
       targetUrl: parsed.data.targetUrl,
       requestOrigin: origin,
+      policyMaxPerTxRaw: parsed.data.policyMaxPerTxRaw
+        ? BigInt(parsed.data.policyMaxPerTxRaw)
+        : undefined,
     });
     return noStoreJson(result as unknown as Record<string, unknown>, 200);
   } catch (err: unknown) {

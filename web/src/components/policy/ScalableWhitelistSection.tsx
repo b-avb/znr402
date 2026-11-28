@@ -3,7 +3,7 @@
 import { Connection, PublicKey, Transaction } from "@solana/web3.js";
 import bs58 from "bs58";
 import { ArrowUpRight } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { TxFeedbackBanner } from "@/components/ui/TxFeedbackBanner";
 import { PUBLIC_APP_CONFIG } from "@/config/env";
@@ -93,6 +93,7 @@ export function ScalableWhitelistSection() {
   const [error, setError] = useState<string | null>(null);
   const [lastSig, setLastSig] = useState<string | null>(null);
   const [statusLabel, setStatusLabel] = useState<string | null>(null);
+  const busyLockRef = useRef<boolean>(false);
 
   const loadEntries = useCallback(async () => {
     if (
@@ -150,7 +151,7 @@ export function ScalableWhitelistSection() {
   }
 
   const handleAdd = async () => {
-    if (!ownerPublicKey || !canSignAnchorTransactions) {
+    if (!ownerPublicKey || !canSignAnchorTransactions || busyLockRef.current) {
       return;
     }
     setError(null);
@@ -167,6 +168,7 @@ export function ScalableWhitelistSection() {
       return;
     }
 
+    busyLockRef.current = true;
     setBusyKey("add");
     try {
       if (solBalanceLamports === null || solBalanceLamports < 5_000_000n) {
@@ -200,14 +202,16 @@ export function ScalableWhitelistSection() {
     } catch (err: unknown) {
       setError(formatBlockchainError(err, locale));
     } finally {
+      busyLockRef.current = false;
       setBusyKey(null);
     }
   };
 
   const handleRemove = async (item: OnChainWhitelistItem) => {
-    if (!ownerPublicKey || !canSignAnchorTransactions) {
+    if (!ownerPublicKey || !canSignAnchorTransactions || busyLockRef.current) {
       return;
     }
+    busyLockRef.current = true;
     setError(null);
     setLastSig(null);
     setBusyKey(item.pda);
@@ -231,6 +235,7 @@ export function ScalableWhitelistSection() {
     } catch (err: unknown) {
       setError(formatBlockchainError(err, locale));
     } finally {
+      busyLockRef.current = false;
       setBusyKey(null);
     }
   };

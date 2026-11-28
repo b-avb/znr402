@@ -20,7 +20,8 @@ export type Locale = "en" | "es" | "pt";
 
 export const SUPPORTED_LOCALES: readonly Locale[] = ["en", "es", "pt"];
 export const DEFAULT_LOCALE: Locale = "en";
-export const LOCALE_STORAGE_KEY = "aegis402.locale";
+export const LOCALE_STORAGE_KEY = "znr402.locale";
+const LEGACY_LOCALE_STORAGE_KEY = "aegis402.locale";
 
 export interface LocaleOption {
   readonly code: Locale;
@@ -64,7 +65,9 @@ function readPersistedLocale(): Locale | null {
     return null;
   }
   try {
-    const raw = window.localStorage.getItem(LOCALE_STORAGE_KEY);
+    const raw =
+      window.localStorage.getItem(LOCALE_STORAGE_KEY) ??
+      window.localStorage.getItem(LEGACY_LOCALE_STORAGE_KEY);
     return isSupportedLocale(raw) ? raw : null;
   } catch {
     return null;

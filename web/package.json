@@ -1,8 +1,8 @@
 {
-  "name": "@aegis402/web",
+  "name": "@znr402/web",
   "version": "0.1.0",
   "private": true,
-  "description": "Aegis402 SOC Dashboard & Live Red-Team Arena — Next.js control plane with Pollar and Solana Wallet Adapter.",
+  "description": "ZNR402 Control Plane & Live Red-Team Arena — Next.js control plane with Pollar and Solana Wallet Adapter.",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
@@ -12,7 +12,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@aegis402/mcp": "workspace:*",
+    "@znr402/mcp": "workspace:*",
     "@coral-xyz/anchor": "^0.30.1",
     "@pollar/core": "0.12.0",
     "@pollar/react": "0.12.0",

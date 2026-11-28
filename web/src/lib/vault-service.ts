@@ -3,8 +3,10 @@ import {
   PublicKey,
   type Transaction,
 } from "@solana/web3.js";
+import { PUBLIC_APP_CONFIG } from "@/config/env";
 import {
   type DecodedVaultPolicy,
+  SPL_TOKEN_PROGRAM_ID,
   decodeSplTokenAccount,
   decodeVaultPolicyAccount,
   deriveAssociatedTokenAddress,
@@ -93,7 +95,9 @@ export async function fetchVaultOnChainSnapshot(params: {
   ownerPublicKey: PublicKey;
   vaultPreview: VaultPreviewAddresses;
   fallbackMint: string | null;
+  programId?: PublicKey;
 }): Promise<VaultOnChainSnapshot> {
+  const programId = params.programId ?? PUBLIC_APP_CONFIG.aegisProgramId;
   const policyPk = new PublicKey(params.vaultPreview.vaultPolicy);
   const vaultTokenPk = new PublicKey(params.vaultPreview.vaultTokenAccount);
 
@@ -103,12 +107,14 @@ export async function fetchVaultOnChainSnapshot(params: {
       "confirmed",
     );
 
-  const onChainPolicy = policyInfo
-    ? decodeVaultPolicyAccount(policyInfo.data)
-    : null;
-  const vaultDusdcRaw = vaultTokenInfo
-    ? decodeSplTokenAccount(vaultTokenInfo.data).amount
-    : null;
+  const onChainPolicy =
+    policyInfo && policyInfo.owner.equals(programId)
+      ? decodeVaultPolicyAccount(policyInfo.data)
+      : null;
+  const vaultDusdcRaw =
+    vaultTokenInfo && vaultTokenInfo.owner.equals(SPL_TOKEN_PROGRAM_ID)
+      ? decodeSplTokenAccount(vaultTokenInfo.data).amount
+      : null;
 
   const activeMintStr =
     onChainPolicy?.tokenMint.toBase58() ?? params.fallbackMint;
@@ -123,9 +129,10 @@ export async function fetchVaultOnChainSnapshot(params: {
       ownerAta,
       "confirmed",
     );
-    ownerDusdcRaw = ownerAtaInfo
-      ? decodeSplTokenAccount(ownerAtaInfo.data).amount
-      : 0n;
+    ownerDusdcRaw =
+      ownerAtaInfo && ownerAtaInfo.owner.equals(SPL_TOKEN_PROGRAM_ID)
+        ? decodeSplTokenAccount(ownerAtaInfo.data).amount
+        : 0n;
   }
 
   return {
@@ -140,7 +147,9 @@ export function subscribeVaultOnChainAccounts(params: {
   vaultPreview: VaultPreviewAddresses;
   onPolicyChange: (policy: DecodedVaultPolicy) => void;
   onVaultBalanceChange: (amount: bigint) => void;
+  programId?: PublicKey;
 }): () => void {
+  const programId = params.programId ?? PUBLIC_APP_CONFIG.aegisProgramId;
   const policyPk = new PublicKey(params.vaultPreview.vaultPolicy);
   const vaultTokenPk = new PublicKey(params.vaultPreview.vaultTokenAccount);
   const subIds: number[] = [];
@@ -150,6 +159,9 @@ export function subscribeVaultOnChainAccounts(params: {
       params.connection.onAccountChange(
         policyPk,
         (info) => {
+          if (!info.owner.equals(programId)) {
+            return;
+          }
           try {
             params.onPolicyChange(decodeVaultPolicyAccount(info.data));
           } catch {
@@ -163,6 +175,9 @@ export function subscribeVaultOnChainAccounts(params: {
       params.connection.onAccountChange(
         vaultTokenPk,
         (info) => {
+          if (!info.owner.equals(SPL_TOKEN_PROGRAM_ID)) {
+            return;
+          }
           try {
             params.onVaultBalanceChange(decodeSplTokenAccount(info.data).amount);
           } catch {

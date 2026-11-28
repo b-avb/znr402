@@ -1,7 +1,7 @@
 import * as anchorPkg from "@coral-xyz/anchor";
-import { AEGIS402_IDL } from "@aegis402/mcp/idl";
-import { AEGIS402_PROGRAM_ID, type X402PaymentProof } from "@aegis402/mcp/types";
-import { encodeXPaymentHeader, parseX402Challenge } from "@aegis402/mcp/x402";
+import { AEGIS402_IDL } from "@znr402/mcp/idl";
+import { AEGIS402_PROGRAM_ID, type X402PaymentProof } from "@znr402/mcp/types";
+import { encodeXPaymentHeader, parseX402Challenge } from "@znr402/mcp/x402";
 import { Keypair, PublicKey, SystemProgram, type AccountInfo, type Connection } from "@solana/web3.js";
 import bs58 from "bs58";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -55,9 +55,17 @@ function buildTestAssets(): FaucetRuntimeAssets {
   };
 }
 
+interface MockSettlementTxSpec {
+  readonly signer: PublicKey;
+  readonly writableReceipt: PublicKey;
+  readonly programId: PublicKey;
+  readonly failed?: boolean;
+}
+
 function mockConnectionForAccount(
   accountMap: Map<string, AccountInfo<Buffer> | null>,
   delayMs = 0,
+  txMap: Map<string, MockSettlementTxSpec | null> = new Map(),
 ): Connection {
   return {
     rpcEndpoint: "https://mock.devnet.solana.com",
@@ -66,6 +74,42 @@ function mockConnectionForAccount(
         await new Promise((resolve) => setTimeout(resolve, delayMs));
       }
       return accountMap.get(pubkey.toBase58()) ?? null;
+    },
+    getTransaction: async (signature: string) => {
+      if (delayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      }
+      const spec = txMap.get(signature);
+      if (!spec) {
+        return null;
+      }
+      return {
+        meta: {
+          err: spec.failed ? { InstructionError: [0, "Custom"] } : null,
+          loadedAddresses: { writable: [], readonly: [] },
+        },
+        transaction: {
+          message: {
+            header: {
+              numRequiredSignatures: 1,
+              numReadonlySignedAccounts: 0,
+              numReadonlyUnsignedAccounts: 1,
+            },
+            staticAccountKeys: [
+              spec.signer,
+              spec.writableReceipt,
+              spec.programId,
+            ],
+            compiledInstructions: [
+              {
+                programIdIndex: 2,
+                accountKeyIndexes: [0, 1],
+                data: new Uint8Array([1]),
+              },
+            ],
+          },
+        },
+      };
     },
   } as unknown as Connection;
 }
@@ -107,7 +151,7 @@ function assertNoSecretLeaks(serialized: string, assets: FaucetRuntimeAssets): v
   expect(serialized).not.toContain("PRIVATE_QUICKNODE_SECRET");
 }
 
-describe("Slice 3.3 /api/x402/alpha-feed 7-Vector Adversarial Security & Secret-Leak Suite", () => {
+describe("ZNR402 /api/x402/alpha-feed Adversarial Security & Secret-Leak Suite", () => {
   let assets: FaucetRuntimeAssets;
   let nowSec: number;
 
@@ -120,10 +164,11 @@ describe("Slice 3.3 /api/x402/alpha-feed 7-Vector Adversarial Security & Secret-
   function makeDeps(
     accountMap: Map<string, AccountInfo<Buffer> | null>,
     delayMs = 0,
+    txMap: Map<string, MockSettlementTxSpec | null> = new Map(),
   ): AlphaFeedHandlerDeps {
     return {
       assets,
-      connection: mockConnectionForAccount(accountMap, delayMs),
+      connection: mockConnectionForAccount(accountMap, delayMs, txMap),
       nowSec: () => nowSec,
       replayStore: createGlobalReplayStore(),
       ensureAssets: async () => {},
@@ -139,6 +184,7 @@ describe("Slice 3.3 /api/x402/alpha-feed 7-Vector Adversarial Security & Secret-
     accountOwner?: PublicKey;
     issuedAtOffsetSec?: number;
     delayMs?: number;
+    txSpecOverride?: MockSettlementTxSpec | null;
   }) {
     const vaultPolicy = Keypair.generate().publicKey;
     const agentSigner = Keypair.generate().publicKey;
@@ -173,8 +219,21 @@ describe("Slice 3.3 /api/x402/alpha-feed 7-Vector Adversarial Security & Secret-
       rentEpoch: 0,
     });
 
+    const signature = bs58.encode(Buffer.alloc(64, 7));
+    const txMap = new Map<string, MockSettlementTxSpec | null>();
+    txMap.set(
+      signature,
+      overrides?.txSpecOverride !== undefined
+        ? overrides.txSpecOverride
+        : {
+            signer: agentSigner,
+            writableReceipt: receiptPda,
+            programId: AEGIS402_PROGRAM_ID,
+          },
+    );
+
     const proof: X402PaymentProof = {
-      signature: bs58.encode(Buffer.alloc(64, 7)),
+      signature,
       receiptPda: receiptPda.toBase58(),
       invoiceHash: issued.invoiceHashHex,
       vaultPolicy: vaultPolicy.toBase58(),
@@ -185,10 +244,11 @@ describe("Slice 3.3 /api/x402/alpha-feed 7-Vector Adversarial Security & Secret-
 
     return {
       vaultPolicy,
+      agentSigner,
       receiptPda,
       issued,
       proof,
-      deps: makeDeps(accountMap, overrides?.delayMs ?? 0),
+      deps: makeDeps(accountMap, overrides?.delayMs ?? 0, txMap),
     };
   }
 
@@ -548,5 +608,120 @@ describe("Slice 3.3 /api/x402/alpha-feed 7-Vector Adversarial Security & Secret-
       }),
     ).toBeNull();
     expect(ALPHA_FEED_RESOURCE_URI).toBe("/api/x402/alpha-feed");
+  });
+
+  it("Vector (8) (R3-H1): blocks PaymentReceipt front-running with dummy/unconfirmed signature or unauthorized transaction signer", async () => {
+    // 1. Dummy signature not found on-chain -> 403 INVALID_SETTLEMENT_SIGNATURE
+    const missingTxScenario = await createValidSettledScenario({
+      txSpecOverride: null,
+    });
+    const missingTxRes = await handleAlphaFeedRequest(
+      new Request("http://127.0.0.1:3402/api/x402/alpha-feed", {
+        headers: { "X-PAYMENT": encodeXPaymentHeader(missingTxScenario.proof) },
+      }),
+      missingTxScenario.deps,
+    );
+    expect(missingTxRes.status).toBe(403);
+    expect(((await missingTxRes.json()) as { code: string }).code).toBe(
+      "INVALID_SETTLEMENT_SIGNATURE",
+    );
+
+    // 2. Front-runner submits their own unrelated tx signature signed by rogue key -> 403 INVALID_SETTLEMENT_SIGNATURE
+    const rogueSignerScenario = await createValidSettledScenario({
+      txSpecOverride: {
+        signer: Keypair.generate().publicKey,
+        writableReceipt: Keypair.generate().publicKey,
+        programId: AEGIS402_PROGRAM_ID,
+      },
+    });
+    const rogueSignerRes = await handleAlphaFeedRequest(
+      new Request("http://127.0.0.1:3402/api/x402/alpha-feed", {
+        headers: {
+          "X-PAYMENT": encodeXPaymentHeader(rogueSignerScenario.proof),
+        },
+      }),
+      rogueSignerScenario.deps,
+    );
+    expect(rogueSignerRes.status).toBe(403);
+    expect(((await rogueSignerRes.json()) as { code: string }).code).toBe(
+      "INVALID_SETTLEMENT_SIGNATURE",
+    );
+
+    // 3. Agent signed an unrelated tx that did not write to receiptPda -> 403 INVALID_SETTLEMENT_SIGNATURE
+    const unrelatedTxScenario = await createValidSettledScenario();
+    const [, canonicalBump] = deriveReceiptPdaBrowser(
+      unrelatedTxScenario.vaultPolicy,
+      unrelatedTxScenario.issued.invoiceHashBytes,
+      AEGIS402_PROGRAM_ID,
+    );
+    const unrelatedDeps = makeDeps(
+      new Map([
+        [
+          unrelatedTxScenario.receiptPda.toBase58(),
+          {
+            data: await encodePaddedReceiptData({
+              vaultPolicy: unrelatedTxScenario.vaultPolicy,
+              agentSigner: unrelatedTxScenario.agentSigner,
+              recipient: assets.demoMerchant,
+              tokenMint: assets.dusdcMint,
+              amount: ALPHA_FEED_AMOUNT_RAW,
+              invoiceHash: unrelatedTxScenario.issued.invoiceHashBytes,
+              resourceUri: "/api/x402/alpha-feed",
+              paidAt: BigInt(nowSec),
+              bump: canonicalBump,
+            }),
+            executable: false,
+            lamports: 3_100_000,
+            owner: AEGIS402_PROGRAM_ID,
+            rentEpoch: 0,
+          },
+        ],
+      ]),
+      0,
+      new Map([
+        [
+          unrelatedTxScenario.proof.signature,
+          {
+            signer: unrelatedTxScenario.agentSigner,
+            writableReceipt: Keypair.generate().publicKey,
+            programId: AEGIS402_PROGRAM_ID,
+          },
+        ],
+      ]),
+    );
+    const unrelatedRes = await handleAlphaFeedRequest(
+      new Request("http://127.0.0.1:3402/api/x402/alpha-feed", {
+        headers: {
+          "X-PAYMENT": encodeXPaymentHeader(unrelatedTxScenario.proof),
+        },
+      }),
+      unrelatedDeps,
+    );
+    expect(unrelatedRes.status).toBe(403);
+    expect(((await unrelatedRes.json()) as { code: string }).code).toBe(
+      "INVALID_SETTLEMENT_SIGNATURE",
+    );
+  });
+
+  it("R3-M1: preserves active pending replay locks beyond 15s RPC stalls without premature eviction", () => {
+    const store = createGlobalReplayStore();
+    const keys = [`invoice:${"cd".repeat(32)}`];
+    expect(store.tryAcquirePending(keys, 1_000, 1_300, 1_000_000)).toEqual({
+      ok: true,
+    });
+    // Even 25 seconds later while getTransaction is still in flight, duplicate request cannot steal lock
+    expect(store.tryAcquirePending(keys, 1_025, 1_300, 1_025_000)).toEqual({
+      ok: false,
+      reason: "in_progress",
+    });
+    store.releasePending(keys);
+    expect(store.tryAcquirePending(keys, 1_026, 1_300, 1_026_000)).toEqual({
+      ok: true,
+    });
+    store.markRedeemed(keys, 1_360, 1_026_000);
+    expect(store.tryAcquirePending(keys, 1_027, 1_360, 1_027_000)).toEqual({
+      ok: false,
+      reason: "already_redeemed",
+    });
   });
 });

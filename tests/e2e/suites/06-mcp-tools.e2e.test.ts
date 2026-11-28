@@ -588,6 +588,7 @@ describe("Suite 06: F11-F14 Live MCP Stdio Server & All 3 Tools (Tiers 1 & 2)", 
       const out = await mcp.callTool("pay_x402_url", {
         url: merchantServer.urlFor("/api/x402/mcp-t2-36"),
       });
+      assert.equal(out.isError, true);
       assert.ok(out.parsedJson);
       assert.equal(out.parsedJson.httpStatus, 500);
       assert.equal(out.parsedJson.ok, false);
@@ -807,6 +808,40 @@ describe("Suite 06: F11-F14 Live MCP Stdio Server & All 3 Tools (Tiers 1 & 2)", 
 
       const health = await mcp.callTool("get_vault_status", {});
       assert.equal(health.isError, false);
+    } finally {
+      await mcp.close();
+    }
+  });
+
+  it("T2-45: ZNR402_* primary env vars, WhitelistEntry PDA discovery in get_vault_status, and default SSRF loopback blocking", async () => {
+    const ctx = setupVault("t2-45");
+    const extraMerchant = deterministicKeypair("t2-45-pda-wl").publicKey;
+    harness.seedWhitelistEntry({
+      vaultPolicy: ctx.seeded.vaultPolicy,
+      recipient: extraMerchant,
+    });
+
+    const mcp = new McpStdioTestClient();
+    await mcp.connect({
+      SOLANA_RPC_URL: rpcUrl,
+      ZNR402_OWNER: ctx.owner.toBase58(),
+      ZNR402_VAULT_NAME: "t2-45",
+      ZNR402_AGENT_KEYPAIR: ctx.env.AEGIS402_AGENT_KEYPAIR,
+      ZNR402_ALLOW_PRIVATE_HOSTS: "false",
+    });
+    try {
+      const status = await mcp.callTool("get_vault_status", {});
+      assert.equal(status.isError, false);
+      assert.deepEqual(status.parsedJson?.whitelist, [
+        ctx.merchant.toBase58(),
+        extraMerchant.toBase58(),
+      ]);
+
+      const ssrfOut = await mcp.callTool("pay_x402_url", {
+        url: merchantServer.urlFor("/api/public/mcp-t1-37"),
+      });
+      assert.equal(ssrfOut.isError, true);
+      assert.equal(ssrfOut.parsedJson?.code, "SSRF_BLOCKED");
     } finally {
       await mcp.close();
     }

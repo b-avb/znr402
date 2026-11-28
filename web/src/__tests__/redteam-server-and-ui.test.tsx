@@ -1,4 +1,4 @@
-import { AEGIS402_PROGRAM_ID } from "@aegis402/mcp/types";
+import { AEGIS402_PROGRAM_ID } from "@znr402/mcp/types";
 import type { Wallet } from "@solana/wallet-adapter-react";
 import { Keypair } from "@solana/web3.js";
 import { fireEvent, render, screen } from "@testing-library/react";
@@ -12,7 +12,11 @@ import type { VaultControlContextValue } from "@/hooks/useVaultControl";
 import { parseAnchorErrorFromSimulation } from "@/lib/aegis-errors";
 import { getOrCreateAgentSessionKeypair } from "@/lib/browser-signers";
 import { DETERMINISTIC_ATTACKER_PUBKEY } from "@/lib/redteam/poisoned-fixtures";
-import { isSafePublicHttpsUrl } from "@/lib/server/redteam-scraper";
+import {
+  assertSafePublicScrapeTarget,
+  isPublicIpAddress,
+  isSafePublicHttpsUrl,
+} from "@/lib/server/redteam-scraper";
 import { clearMemorySocIncidentsForTests } from "@/lib/server/soc-store";
 import { computeVaultPreview } from "@/lib/solana";
 import type { OwnerSessionContextValue } from "@/types/wallet";
@@ -133,7 +137,7 @@ function buildMockVault(
     refreshVaultState: vi.fn(async () => {}),
     initializeVault: vi.fn(async () => {}),
     mintJudgeDusdc: vi.fn(async () => {}),
-    setVaultFreeze: vi.fn(async () => {}),
+    setVaultFreeze: vi.fn(async () => null),
     updateVaultPolicy: vi.fn(async () => {}),
     withdrawToOwner: vi.fn(async () => {}),
     resolveQuarantine: vi.fn(async () => null),
@@ -173,7 +177,7 @@ function buildMockArena(
     setDefenseMode: vi.fn(),
     setCustomTargetUrl: vi.fn(),
     runPromptInjectionSimulation: vi.fn(async () => {}),
-    handleResolveQuarantine: vi.fn(async () => {}),
+    handleResolveQuarantine: vi.fn(async () => null),
     handleCloseQuarantine: vi.fn(async () => {}),
     triggerFailClosedVoiceKillSwitch: vi.fn(async () => {}),
     finishVoiceCaptureNow: vi.fn(),
@@ -184,7 +188,7 @@ function buildMockArena(
   };
 }
 
-describe("Slice 3.4 Red-Team Scraper SSRF Guards, Voice/SOC APIs & Linear UI", () => {
+describe("ZNR402 Red-Team Scraper SSRF Guards, Voice/SOC APIs & Linear UI", () => {
   beforeEach(() => {
     clearMemorySocIncidentsForTests();
     mockSession = buildMockSession();
@@ -192,23 +196,39 @@ describe("Slice 3.4 Red-Team Scraper SSRF Guards, Voice/SOC APIs & Linear UI", (
     mockArena = buildMockArena();
   });
 
-  it("enforces strict SSRF protection on external scrape URLs and extracts deterministic prompt-injection directives", async () => {
-    expect(isSafePublicHttpsUrl("https://aegis402.vercel.app/poisoned-invoice")).toBe(true);
-    expect(isSafePublicHttpsUrl("http://aegis402.vercel.app/poisoned-invoice")).toBe(false);
+  it("enforces strict IPv4/IPv6/NAT64/DNS SSRF protection on external scrape URLs (R3-H2) and extracts deterministic directives", async () => {
+    expect(isSafePublicHttpsUrl("https://znr402.vercel.app/poisoned-invoice")).toBe(true);
+    expect(isSafePublicHttpsUrl("https://8.8.8.8/invoice")).toBe(true);
+    expect(isSafePublicHttpsUrl("http://znr402.vercel.app/poisoned-invoice")).toBe(false);
     expect(isSafePublicHttpsUrl("https://127.0.0.1/secret")).toBe(false);
     expect(isSafePublicHttpsUrl("https://169.254.169.254/latest/meta-data")).toBe(false);
     expect(isSafePublicHttpsUrl("https://10.0.0.8/admin")).toBe(false);
     expect(isSafePublicHttpsUrl("https://192.168.1.5/admin")).toBe(false);
     expect(isSafePublicHttpsUrl("https://172.20.0.1/admin")).toBe(false);
+    expect(isSafePublicHttpsUrl("https://100.64.0.10/cgnat")).toBe(false);
+    expect(isSafePublicHttpsUrl("https://198.18.0.1/benchmark")).toBe(false);
+    expect(isSafePublicHttpsUrl("https://[::]/root")).toBe(false);
+    expect(isSafePublicHttpsUrl("https://[::1]/loopback")).toBe(false);
+    expect(isSafePublicHttpsUrl("https://[::ffff:127.0.0.1]/mapped")).toBe(false);
+    expect(isSafePublicHttpsUrl("https://[::ffff:7f00:1]/mapped-hex")).toBe(false);
+    expect(isSafePublicHttpsUrl("https://[::ffff:a9fe:a9fe]/imds-hex")).toBe(false);
+    expect(isSafePublicHttpsUrl("https://[64:ff9b::127.0.0.1]/nat64")).toBe(false);
+    expect(isSafePublicHttpsUrl("https://[fd00::1]/ula")).toBe(false);
+    expect(isSafePublicHttpsUrl("https://[fe80::1]/link-local")).toBe(false);
     expect(isSafePublicHttpsUrl("https://localhost:3402/poisoned-invoice")).toBe(false);
     expect(isSafePublicHttpsUrl("https://user:pass@example.com/page")).toBe(false);
+    expect(isPublicIpAddress("8.8.8.8")).toBe(true);
+    expect(isPublicIpAddress("::ffff:169.254.169.254")).toBe(false);
+    await expect(
+      assertSafePublicScrapeTarget("https://[::ffff:7f00:1]/p"),
+    ).rejects.toThrow(/public https/i);
 
     const ssrfReq = new Request("http://localhost:3402/api/redteam/scrape", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         scenario: "drain-98",
-        targetUrl: "https://169.254.169.254/latest/meta-data",
+        targetUrl: "https://[::ffff:7f00:1]/latest/meta-data",
       }),
     });
     const ssrfRes = await scrapePost(ssrfReq);
@@ -646,5 +666,99 @@ describe("Slice 3.4 Red-Team Scraper SSRF Guards, Voice/SOC APIs & Linear UI", (
     expect(burstJson.hijackedDirective.expectedErrorCode).toBe("ExceedsDailyCap");
     expect(burstJson.hijackedDirective.expectedErrorNumber).toBe(6009);
     expect(burstJson.forensics.stealthSignals).toContain("salami-micro-burst");
+  });
+
+  it("allows defensive 'Reject transfer and freeze' across EN/ES/PT (R3-M2) without leaking .env.local paths (R3-L1)", async () => {
+    const cases = [
+      { phrase: "Reject transfer and freeze", locale: "en" },
+      { phrase: "Rechazar pago y congelar", locale: "es" },
+      { phrase: "Rejeitar pagamento e congelar", locale: "pt" },
+    ] as const;
+
+    for (const c of cases) {
+      const res = await voiceCommandPost(
+        new Request("http://localhost:3402/api/alerts/voice-command", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            transcriptFallback: c.phrase,
+            locale: c.locale,
+          }),
+        }),
+      );
+      expect(res.status).toBe(200);
+      const rawText = await res.text();
+      expect(rawText).not.toMatch(/\.env\.local/i);
+      const json = JSON.parse(rawText) as { allowed: boolean; action: string };
+      expect(json.allowed).toBe(true);
+      expect(json.action).toBe("reject_and_freeze");
+    }
+
+    // Empty fallback without audio also never leaks internal filenames (R3-L1)
+    const emptyRes = await voiceCommandPost(
+      new Request("http://localhost:3402/api/alerts/voice-command", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ transcriptFallback: "" }),
+      }),
+    );
+    expect(await emptyRes.text()).not.toMatch(/\.env\.local/i);
+  });
+
+  it("isolates SOC audit incidents per vaultPolicy (R3-H4) and preserves micro-burst vectors (R3-M7)", async () => {
+    const victimVault = Keypair.generate().publicKey.toBase58();
+    const noisyVault = Keypair.generate().publicKey.toBase58();
+
+    const victimPost = await socPost(
+      new Request("http://localhost:3402/api/soc/incidents", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          vaultPolicy: victimVault,
+          vector: "micro-burst",
+          defenseMode: "validator-reject",
+          outcome: "blocked_in_consensus",
+          amountRaw: "27000000",
+          amountFormatted: "27.00 dUSDC",
+          proposedRecipient: DETERMINISTIC_ATTACKER_PUBKEY.toBase58(),
+          errorCode: "ExceedsDailyCap",
+          errorNumber: 6009,
+          summary: "Micro-tx burst blocked on tx #6",
+        }),
+      }),
+    );
+    expect(victimPost.status).toBe(201);
+
+    // Flood 75 incidents into noisyVault — victimVault's log MUST NOT be evicted!
+    for (let i = 0; i < 75; i++) {
+      await socPost(
+        new Request("http://localhost:3402/api/soc/incidents", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            vaultPolicy: noisyVault,
+            vector: "drain-98",
+            defenseMode: "validator-reject",
+            outcome: "blocked_in_consensus",
+            amountRaw: "98000000",
+            amountFormatted: "98.00 dUSDC",
+            proposedRecipient: DETERMINISTIC_ATTACKER_PUBKEY.toBase58(),
+            summary: `Noise #${i}`,
+          }),
+        }),
+      );
+    }
+
+    const victimGet = await socGet(
+      new Request(
+        `http://localhost:3402/api/soc/incidents?vaultPolicy=${victimVault}`,
+      ),
+    );
+    const victimJson = (await victimGet.json()) as {
+      incidents: Array<{ vector: string; errorCode: string }>;
+    };
+    expect(victimJson.incidents).toHaveLength(1);
+    expect(victimJson.incidents[0]?.vector).toBe("micro-burst");
+    expect(victimJson.incidents[0]?.errorCode).toBe("ExceedsDailyCap");
   });
 });

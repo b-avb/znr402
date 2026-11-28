@@ -23,6 +23,7 @@ export interface VoiceAlertToastProps {
 const SERVER_SNAPSHOT = {
   visible: false,
   playing: false,
+  hudOpen: false,
   payload: null,
   startedAt: 0,
 } as const;
@@ -43,7 +44,8 @@ export function VoiceAlertToast({
   );
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const open = snap.visible && snap.payload !== null && !suppressed;
+  const open =
+    snap.visible && snap.payload !== null && !suppressed && !snap.hudOpen;
 
   useEffect(() => {
     if (!open) {

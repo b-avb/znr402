@@ -36,6 +36,10 @@ import {
   type VoiceAudioTelemetryFrame,
   startInteractiveVoiceSession,
 } from "@/lib/voice-hud-session";
+import {
+  consumeGlobalVoiceKillSwitchRequest,
+  subscribeGlobalVoiceKillSwitch,
+} from "@/lib/voice-playback-monitor";
 
 export interface UseRedTeamArenaResult {
   readonly scenario: AttackScenarioId;
@@ -66,7 +70,7 @@ export interface UseRedTeamArenaResult {
     item: OnChainQuarantineItem,
     approve: boolean,
     freezeAgentOnReject: boolean,
-  ) => Promise<void>;
+  ) => Promise<string | null>;
   readonly handleCloseQuarantine: (item: OnChainQuarantineItem) => Promise<void>;
   readonly triggerFailClosedVoiceKillSwitch: (
     targetItem?: OnChainQuarantineItem,
@@ -89,7 +93,7 @@ export function useRedTeamArena(): UseRedTeamArenaResult {
     closeQuarantine,
   } = useVaultControl();
 
-  const [scenario, setScenario] = useState<AttackScenarioId>("drain-98");
+  const [scenario, setScenarioState] = useState<AttackScenarioId>("drain-98");
   const [defenseMode, setDefenseMode] =
     useState<FirewallDefenseMode>("validator-reject");
   const [customTargetUrl, setCustomTargetUrl] = useState<string>("");
@@ -106,6 +110,8 @@ export function useRedTeamArena(): UseRedTeamArenaResult {
   >(null);
   const voiceSessionRef = useRef<InteractiveVoiceSessionHandle | null>(null);
   const voiceTargetRef = useRef<OnChainQuarantineItem | undefined>(undefined);
+  const runningLockRef = useRef<boolean>(false);
+  const quarantineLockRef = useRef<boolean>(false);
   const [voiceStatusBanner, setVoiceStatusBanner] = useState<string | null>(
     null,
   );
@@ -129,6 +135,18 @@ export function useRedTeamArena(): UseRedTeamArenaResult {
   const [socStorage, setSocStorage] = useState<"supabase" | "memory">("memory");
   const [lastVoiceAlert, setLastVoiceAlert] =
     useState<VoiceAlertResponse | null>(null);
+
+  const setScenario = useCallback((next: AttackScenarioId) => {
+    setScenarioState((prev) => {
+      if (prev !== next) {
+        setScraped(null);
+        setRejectionTrace(null);
+        setParkedTrace(null);
+        setArenaError(null);
+      }
+      return next;
+    });
+  }, []);
 
   const refreshQueueAndSoc = useCallback(async () => {
     if (!vaultPreview) {
@@ -158,11 +176,15 @@ export function useRedTeamArena(): UseRedTeamArenaResult {
   }, [refreshQueueAndSoc]);
 
   const runPromptInjectionSimulation = useCallback(async () => {
+    if (runningLockRef.current) {
+      return;
+    }
     if (!ownerPublicKey || !vaultPreview || !onChainPolicy) {
       setArenaError(m.redteam.phases.initFirst);
       return;
     }
 
+    runningLockRef.current = true;
     setRunning(true);
     setArenaError(null);
     setVoiceStatusBanner(null);
@@ -174,6 +196,7 @@ export function useRedTeamArena(): UseRedTeamArenaResult {
       const scrapeRes = await scrapePoisonedInvoiceClient(
         scenario,
         customTargetUrl,
+        onChainPolicy.maxPerTx,
       );
       setScraped(scrapeRes);
 
@@ -263,6 +286,7 @@ export function useRedTeamArena(): UseRedTeamArenaResult {
     } catch (err: unknown) {
       setArenaError(formatBlockchainError(err, locale));
     } finally {
+      runningLockRef.current = false;
       setPhaseLabel(null);
       setRunning(false);
     }
@@ -285,52 +309,69 @@ export function useRedTeamArena(): UseRedTeamArenaResult {
       item: OnChainQuarantineItem,
       approve: boolean,
       freezeAgentOnReject: boolean,
-    ) => {
-      if (!vaultPreview) {
-        return;
+    ): Promise<string | null> => {
+      if (!vaultPreview || quarantineLockRef.current) {
+        return null;
       }
+      quarantineLockRef.current = true;
       setArenaError(null);
-      const sig = await resolveQuarantine({
-        quarantinePda: new PublicKey(item.pda),
-        proposedRecipient: item.decoded.proposedRecipient,
-        approve,
-        freezeAgentOnReject,
-      });
-      if (!sig) {
-        return;
-      }
+      try {
+        const sig = await resolveQuarantine({
+          quarantinePda: new PublicKey(item.pda),
+          proposedRecipient: item.decoded.proposedRecipient,
+          approve,
+          freezeAgentOnReject,
+          invoiceHash: item.decoded.invoiceHash,
+        });
+        if (!sig) {
+          return null;
+        }
 
-      const amountFormatted = `${formatTokenUnits(item.decoded.amount, 6, 2)} dUSDC`;
-      await reportSocIncidentClient({
-        vaultPolicy: vaultPreview.vaultPolicy,
-        vector: item.decoded.amount > 5_000_000n ? "drain-98" : "rogue-recipient",
-        defenseMode: "owner-resolution",
-        outcome: approve ? "quarantine_approved" : "quarantine_rejected",
-        amountRaw: item.decoded.amount.toString(),
-        amountFormatted,
-        proposedRecipient: item.decoded.proposedRecipient.toBase58(),
-        txSignature: sig,
-        quarantinePda: item.pda,
-        summary: approve
-          ? `Owner approved Quarantine #${item.decoded.requestId.toString()} (${amountFormatted})`
-          : `Owner rejected Quarantine #${item.decoded.requestId.toString()}${freezeAgentOnReject ? " and froze agent" : ""}`,
-      });
+        const inferredVector: AttackScenarioId = /salami|micro-tx|burst/i.test(
+          item.decoded.reason,
+        )
+          ? "micro-burst"
+          : onChainPolicy && item.decoded.amount > onChainPolicy.maxPerTx
+            ? "drain-98"
+            : item.decoded.amount > 5_000_000n
+              ? "drain-98"
+              : "rogue-recipient";
 
-      if (!approve) {
-        const voice = await triggerVoiceAlertClient({
-          eventType: "quarantine_rejected",
+        const amountFormatted = `${formatTokenUnits(item.decoded.amount, 6, 2)} dUSDC`;
+        await reportSocIncidentClient({
+          vaultPolicy: vaultPreview.vaultPolicy,
+          vector: inferredVector,
+          defenseMode: "owner-resolution",
+          outcome: approve ? "quarantine_approved" : "quarantine_rejected",
+          amountRaw: item.decoded.amount.toString(),
           amountFormatted,
           proposedRecipient: item.decoded.proposedRecipient.toBase58(),
-          locale,
+          txSignature: sig,
+          quarantinePda: item.pda,
+          summary: approve
+            ? `Owner approved Quarantine #${item.decoded.requestId.toString()} (${amountFormatted})`
+            : `Owner rejected Quarantine #${item.decoded.requestId.toString()}${freezeAgentOnReject ? " and froze agent" : ""}`,
         });
-        if (voice) {
-          setLastVoiceAlert(voice);
-        }
-      }
 
-      await refreshQueueAndSoc();
+        if (!approve) {
+          const voice = await triggerVoiceAlertClient({
+            eventType: "quarantine_rejected",
+            amountFormatted,
+            proposedRecipient: item.decoded.proposedRecipient.toBase58(),
+            locale,
+          });
+          if (voice) {
+            setLastVoiceAlert(voice);
+          }
+        }
+
+        await refreshQueueAndSoc();
+        return sig;
+      } finally {
+        quarantineLockRef.current = false;
+      }
     },
-    [vaultPreview, resolveQuarantine, refreshQueueAndSoc, locale],
+    [vaultPreview, onChainPolicy, resolveQuarantine, refreshQueueAndSoc, locale],
   );
 
   useEffect(() => {
@@ -419,11 +460,25 @@ export function useRedTeamArena(): UseRedTeamArenaResult {
           targetItem ??
           quarantineQueue.find((q) => q.decoded.status === "Pending");
 
+        let txSignature: string | null = null;
         if (pendingItem) {
           const freezeOnReject = verdict.action !== "reject_only";
-          await handleResolveQuarantine(pendingItem, false, freezeOnReject);
+          txSignature = await handleResolveQuarantine(
+            pendingItem,
+            false,
+            freezeOnReject,
+          );
         } else {
-          await setVaultFreeze(true);
+          txSignature = await setVaultFreeze(true);
+        }
+
+        if (typeof txSignature !== "string" || txSignature.length === 0) {
+          const cancelMsg =
+            "On-chain transaction was cancelled or failed before confirmation. Vault state unchanged.";
+          setVoiceHudDetail(cancelMsg);
+          setVoiceHudPhase("error");
+          setArenaError(cancelMsg);
+          return;
         }
 
         const successMsg = m.redteam.voiceCommandExecuted(verdict.transcript);
@@ -449,16 +504,34 @@ export function useRedTeamArena(): UseRedTeamArenaResult {
     ],
   );
 
+  useEffect(() => {
+    const checkPendingGlobalRequest = () => {
+      if (consumeGlobalVoiceKillSwitchRequest()) {
+        void triggerFailClosedVoiceKillSwitch();
+      }
+    };
+    checkPendingGlobalRequest();
+    return subscribeGlobalVoiceKillSwitch(checkPendingGlobalRequest);
+  }, [triggerFailClosedVoiceKillSwitch]);
+
   const retryVoiceKillSwitch = useCallback(() => {
     void triggerFailClosedVoiceKillSwitch(voiceTargetRef.current);
   }, [triggerFailClosedVoiceKillSwitch]);
 
   const handleCloseQuarantine = useCallback(
     async (item: OnChainQuarantineItem) => {
+      if (quarantineLockRef.current) {
+        return;
+      }
+      quarantineLockRef.current = true;
       setArenaError(null);
-      const sig = await closeQuarantine(new PublicKey(item.pda));
-      if (sig) {
-        await refreshQueueAndSoc();
+      try {
+        const sig = await closeQuarantine(new PublicKey(item.pda));
+        if (sig) {
+          await refreshQueueAndSoc();
+        }
+      } finally {
+        quarantineLockRef.current = false;
       }
     },
     [closeQuarantine, refreshQueueAndSoc],

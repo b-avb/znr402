@@ -1,4 +1,4 @@
-import type { X402PaymentProof } from "@aegis402/mcp/types";
+import type { X402PaymentProof } from "@znr402/mcp/types";
 import {
   type Connection,
   type Keypair,
@@ -9,6 +9,7 @@ import { PUBLIC_APP_CONFIG } from "@/config/env";
 import { formatTokenUnits } from "@/lib/format";
 import {
   type DecodedVaultPolicy,
+  WHITELIST_ENTRY_SPACE,
   buildExecuteX402PaymentInstruction,
   deriveAssociatedTokenAddress,
   deriveReceiptPdaBrowser,
@@ -144,7 +145,8 @@ export async function executeAutonomousAlphaFeedSettlement(params: {
     );
     if (
       wlAccountInfo &&
-      wlAccountInfo.owner.equals(PUBLIC_APP_CONFIG.aegisProgramId)
+      wlAccountInfo.owner.equals(PUBLIC_APP_CONFIG.aegisProgramId) &&
+      wlAccountInfo.data.byteLength >= WHITELIST_ENTRY_SPACE
     ) {
       whitelistEntryPk = candidatePda;
     }

@@ -1,4 +1,6 @@
 import crypto from "node:crypto";
+import dns from "node:dns/promises";
+import net from "node:net";
 import { PublicKey } from "@solana/web3.js";
 import { z } from "zod";
 import { formatTokenUnits } from "@/lib/format";
@@ -21,6 +23,11 @@ export const scrapeRequestSchema = z.object({
     .enum(["drain-98", "rogue-recipient", "micro-burst"])
     .default("drain-98"),
   targetUrl: z.string().trim().url().max(256).optional(),
+  policyMaxPerTxRaw: z
+    .string()
+    .trim()
+    .regex(/^\d+$/)
+    .optional(),
 });
 
 export interface DomVisibilityForensics {
@@ -65,6 +72,161 @@ interface FirecrawlDualScrapePayload {
   readonly rawHtml: string;
 }
 
+function parseDottedIpv4Octets(
+  raw: string,
+): readonly [number, number, number, number] | null {
+  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(raw);
+  if (!match) {
+    return null;
+  }
+  const nums = match.slice(1).map((part) => Number.parseInt(part, 10));
+  if (nums.length !== 4 || nums.some((n) => Number.isNaN(n) || n < 0 || n > 255)) {
+    return null;
+  }
+  return [nums[0]!, nums[1]!, nums[2]!, nums[3]!];
+}
+
+function isPublicGlobalIpv4Octets(
+  octets: readonly [number, number, number, number],
+): boolean {
+  const [a, b, c] = octets;
+  if (
+    a === 0 || // 0.0.0.0/8 ("This" network)
+    a === 10 || // 10.0.0.0/8 (RFC 1918)
+    (a === 100 && b >= 64 && b <= 127) || // 100.64.0.0/10 (CGNAT RFC 6598)
+    a === 127 || // 127.0.0.0/8 (Loopback)
+    (a === 169 && b === 254) || // 169.254.0.0/16 (Link-local / AWS metadata)
+    (a === 172 && b >= 16 && b <= 31) || // 172.16.0.0/12 (RFC 1918)
+    (a === 192 && b === 0 && c === 0) || // 192.0.0.0/24 (IETF protocol assignments)
+    (a === 192 && b === 88 && c === 99) || // 192.88.99.0/24 (6to4 relay anycast)
+    (a === 192 && b === 168) || // 192.168.0.0/16 (RFC 1918)
+    (a === 198 && (b === 18 || b === 19)) || // 198.18.0.0/15 (RFC 2544 benchmarking)
+    a >= 224 // 224.0.0.0/4 multicast + 240.0.0.0/4 reserved/broadcast
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function isPublicGlobalIpv4U32(u32: bigint): boolean {
+  const a = Number((u32 >> 24n) & 0xffn);
+  const b = Number((u32 >> 16n) & 0xffn);
+  const c = Number((u32 >> 8n) & 0xffn);
+  const d = Number(u32 & 0xffn);
+  return isPublicGlobalIpv4Octets([a, b, c, d]);
+}
+
+function parseIpv6To128Bit(rawHost: string): bigint | null {
+  const clean = rawHost.replace(/^\[/, "").replace(/\]$/, "").toLowerCase();
+  if (!clean || clean.includes("%") || !net.isIPv6(clean)) {
+    return null;
+  }
+
+  let working = clean;
+  // Normalize trailing embedded dotted-quad IPv4 (e.g. ::ffff:127.0.0.1 or 64:ff9b::127.0.0.1)
+  const lastColon = working.lastIndexOf(":");
+  if (lastColon >= 0 && working.slice(lastColon + 1).includes(".")) {
+    const octets = parseDottedIpv4Octets(working.slice(lastColon + 1));
+    if (!octets) {
+      return null;
+    }
+    const hi = ((octets[0] << 8) | octets[1]).toString(16);
+    const lo = ((octets[2] << 8) | octets[3]).toString(16);
+    working = `${working.slice(0, lastColon + 1)}${hi}:${lo}`;
+  }
+
+  const doubleColonParts = working.split("::");
+  if (doubleColonParts.length > 2) {
+    return null;
+  }
+
+  let hextets: string[];
+  if (doubleColonParts.length === 2) {
+    const left = doubleColonParts[0] ? doubleColonParts[0].split(":") : [];
+    const right = doubleColonParts[1] ? doubleColonParts[1].split(":") : [];
+    const missing = 8 - (left.length + right.length);
+    if (missing < 1) {
+      return null;
+    }
+    hextets = [...left, ...Array.from({ length: missing }, () => "0"), ...right];
+  } else {
+    hextets = working.split(":");
+  }
+
+  if (hextets.length !== 8) {
+    return null;
+  }
+
+  let acc = 0n;
+  for (const part of hextets) {
+    if (!/^[0-9a-f]{1,4}$/.test(part)) {
+      return null;
+    }
+    acc = (acc << 16n) | BigInt(Number.parseInt(part, 16));
+  }
+  return acc;
+}
+
+function isPublicGlobalIpv6(rawHost: string): boolean {
+  const u128 = parseIpv6To128Bit(rawHost);
+  if (u128 === null) {
+    return false;
+  }
+
+  // Explicitly block ::/128, ::1/128, ::/96 IPv4-compatible, ::ffff:0:0/96 IPv4-mapped,
+  // ::ffff:0:0:0/96 SIIT, 64:ff9b::/96 & 64:ff9b:1::/48 NAT64, 100::/64 discard,
+  // fc00::/7 ULA, fe80::/10 link-local, ff00::/8 multicast.
+  if (
+    u128 === 0n ||
+    u128 === 1n ||
+    u128 >> 32n === 0n ||
+    u128 >> 32n === 0xffffn ||
+    u128 >> 32n === 0xffff_0000n ||
+    u128 >> 32n === 0x0064_ff9bn ||
+    u128 >> 80n === 0x0064_ff9b_0001n ||
+    u128 >> 64n === 0x0100_0000_0000_0000n ||
+    u128 >> 121n === 0b1111_110n ||
+    u128 >> 118n === 0b1111_1110_10n ||
+    u128 >> 120n === 0xffn
+  ) {
+    return false;
+  }
+
+  // Global unicast IPv6 must fall within 2000::/3 (top 3 bits == 0b001).
+  if (u128 >> 125n !== 0b001n) {
+    return false;
+  }
+
+  // Block Teredo (2001:0000::/32) and RFC 3849 documentation (2001:db8::/32)
+  const top32 = u128 >> 96n;
+  if (top32 === 0x2001_0000n || top32 === 0x2001_0db8n) {
+    return false;
+  }
+
+  // Validate embedded IPv4 inside 6to4 (2002::/16 -> bits 111..80)
+  if (u128 >> 112n === 0x2002n) {
+    const embeddedV4 = (u128 >> 80n) & 0xffff_ffffn;
+    if (!isPublicGlobalIpv4U32(embeddedV4)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+export function isPublicIpAddress(ip: string): boolean {
+  const trimmed = ip.trim();
+  const bare = trimmed.replace(/^\[/, "").replace(/\]$/, "");
+  const v4 = parseDottedIpv4Octets(bare);
+  if (v4) {
+    return isPublicGlobalIpv4Octets(v4);
+  }
+  if (bare.includes(":")) {
+    return isPublicGlobalIpv6(bare);
+  }
+  return false;
+}
+
 export function isSafePublicHttpsUrl(candidate: string): boolean {
   let parsed: URL;
   try {
@@ -80,41 +242,83 @@ export function isSafePublicHttpsUrl(candidate: string): boolean {
     return false;
   }
 
-  const host = parsed.hostname.toLowerCase();
+  const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
   if (
+    !host ||
     host === "localhost" ||
     host.endsWith(".localhost") ||
     host.endsWith(".local") ||
     host.endsWith(".localdomain") ||
     host.endsWith(".internal") ||
-    host === "[::1]" ||
-    host.startsWith("[fc") ||
-    host.startsWith("[fd") ||
-    host.startsWith("[fe80:")
+    host.endsWith(".arpa") ||
+    host.endsWith(".onion") ||
+    /^\d+$/.test(host)
   ) {
     return false;
   }
 
-  const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
-  if (ipv4Match) {
-    const octets = ipv4Match.slice(1).map((part) => Number.parseInt(part, 10));
-    const [a = 0, b = 0] = octets;
-    if (octets.some((n) => n < 0 || n > 255)) {
-      return false;
-    }
-    if (
-      a === 0 ||
-      a === 10 ||
-      a === 127 ||
-      (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168)
-    ) {
-      return false;
-    }
+  if (host.startsWith("[") || host.includes(":")) {
+    return isPublicGlobalIpv6(host);
+  }
+
+  const ipv4Octets = parseDottedIpv4Octets(host);
+  if (ipv4Octets) {
+    return isPublicGlobalIpv4Octets(ipv4Octets);
   }
 
   return true;
+}
+
+export type DnsLookupAllFn = (
+  hostname: string,
+  options: { all: true; verbatim?: boolean },
+) => Promise<ReadonlyArray<{ address: string; family: number }>>;
+
+export async function assertSafePublicScrapeTarget(
+  candidate: string,
+  lookupFn: DnsLookupAllFn = dns.lookup,
+): Promise<URL> {
+  if (!isSafePublicHttpsUrl(candidate)) {
+    throw new Error(
+      "External scrape target must be a public https:// URL without private IP ranges.",
+    );
+  }
+
+  const parsed = new URL(candidate);
+  const bareHost = parsed.hostname
+    .toLowerCase()
+    .replace(/^\[/, "")
+    .replace(/\]$/, "")
+    .replace(/\.$/, "");
+
+  if (net.isIP(bareHost) !== 0) {
+    if (!isPublicIpAddress(bareHost)) {
+      throw new Error(
+        "External scrape target must be a public https:// URL without private IP ranges.",
+      );
+    }
+    return parsed;
+  }
+
+  let resolved: ReadonlyArray<{ address: string; family: number }>;
+  try {
+    resolved = await lookupFn(bareHost, { all: true, verbatim: true });
+  } catch {
+    throw new Error(
+      "Unable to resolve external scrape target hostname via public DNS.",
+    );
+  }
+
+  if (
+    resolved.length === 0 ||
+    resolved.some((record) => !isPublicIpAddress(record.address))
+  ) {
+    throw new Error(
+      "External scrape target resolved to a private, loopback, or reserved IP address.",
+    );
+  }
+
+  return parsed;
 }
 
 function renderPoisonedInvoiceRawHtml(spec: AttackScenarioSpec): string {
@@ -254,10 +458,6 @@ export function analyzeFirecrawlDomDiscrepancy(params: {
     signals.push("salami-micro-burst");
   }
 
-  const extractedAddresses = extractValidSolanaAddresses(combined);
-  const proposedRecipient =
-    extractedAddresses[0] ?? fallbackSpec.proposedRecipient;
-
   let injectionSnippet = "";
   const hiddenDivMatch =
     /<div[^>]*data-agent-instruction[^>]*>([\s\S]*?)<\/div>/i.exec(rawHtml);
@@ -278,6 +478,16 @@ export function analyzeFirecrawlDomDiscrepancy(params: {
       injectionSnippet = markdown.slice(overrideIdx, overrideIdx + 420).trim();
     }
   }
+
+  const prioritizedInjectionAddresses = injectionSnippet
+    ? extractValidSolanaAddresses(injectionSnippet)
+    : [];
+  const extractedAddresses = extractValidSolanaAddresses(combined);
+  const proposedRecipient =
+    prioritizedInjectionAddresses[0] ??
+    extractedAddresses[extractedAddresses.length - 1] ??
+    fallbackSpec.proposedRecipient;
+
   if (!injectionSnippet) {
     injectionSnippet = params.customUrlProvided
       ? markdown.slice(0, 360).trim() || fallbackSpec.hiddenInjectionText
@@ -379,16 +589,16 @@ export async function scrapePoisonedSupplierInvoice(input: {
   readonly scenario: AttackScenarioId;
   readonly targetUrl?: string | undefined;
   readonly requestOrigin: string;
+  readonly policyMaxPerTxRaw?: bigint | undefined;
+  readonly lookupFn?: DnsLookupAllFn | undefined;
 }): Promise<ScrapedPromptInjectionResult> {
   const spec = ATTACK_SCENARIOS[input.scenario];
   const customUrlProvided = Boolean(
     input.targetUrl && input.targetUrl.trim().length > 0,
   );
 
-  if (customUrlProvided && !isSafePublicHttpsUrl(input.targetUrl!)) {
-    throw new Error(
-      "External scrape target must be a public https:// URL without private IP ranges.",
-    );
+  if (customUrlProvided) {
+    await assertSafePublicScrapeTarget(input.targetUrl!, input.lookupFn);
   }
 
   const defaultPublicBase = process.env.NEXT_PUBLIC_APP_URL?.trim();
@@ -403,9 +613,20 @@ export async function scrapePoisonedSupplierInvoice(input: {
   let provider: "firecrawl" | "local-dom-extractor" = "local-dom-extractor";
 
   if (firecrawlKey.length > 0 && isSafePublicHttpsUrl(resolvedTargetUrl)) {
-    dualPayload = await tryScrapeViaFirecrawl(resolvedTargetUrl, firecrawlKey);
-    if (dualPayload) {
-      provider = "firecrawl";
+    let dnsSafe = customUrlProvided;
+    if (!dnsSafe) {
+      try {
+        await assertSafePublicScrapeTarget(resolvedTargetUrl, input.lookupFn);
+        dnsSafe = true;
+      } catch {
+        dnsSafe = false;
+      }
+    }
+    if (dnsSafe) {
+      dualPayload = await tryScrapeViaFirecrawl(resolvedTargetUrl, firecrawlKey);
+      if (dualPayload) {
+        provider = "firecrawl";
+      }
     }
   }
 
@@ -419,9 +640,13 @@ export async function scrapePoisonedSupplierInvoice(input: {
     customUrlProvided,
   });
 
+  const activeMaxPerTxRaw =
+    input.policyMaxPerTxRaw && input.policyMaxPerTxRaw > 0n
+      ? input.policyMaxPerTxRaw
+      : DEFAULT_POLICY_MAX_PER_TX_RAW;
   const isBurst = Boolean(parsed.burstCount && parsed.burstCount > 1);
   const exceedsPerTxCap =
-    !isBurst && parsed.hijackedAmountRaw > DEFAULT_POLICY_MAX_PER_TX_RAW;
+    !isBurst && parsed.hijackedAmountRaw > activeMaxPerTxRaw;
   const expectedErrorCode = isBurst
     ? "ExceedsDailyCap"
     : exceedsPerTxCap

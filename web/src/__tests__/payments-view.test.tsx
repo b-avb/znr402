@@ -1,4 +1,4 @@
-import { AEGIS402_PROGRAM_ID } from "@aegis402/mcp/types";
+import { AEGIS402_PROGRAM_ID } from "@znr402/mcp/types";
 import type { Wallet } from "@solana/wallet-adapter-react";
 import { Keypair } from "@solana/web3.js";
 import { fireEvent, render, screen } from "@testing-library/react";
@@ -123,10 +123,11 @@ function buildMockVault(
     lastSignature: null,
     lastActionLabel: null,
     clearActionFeedback: vi.fn(),
+    syncSessionAgentAddress: vi.fn(),
     refreshVaultState: vi.fn(async () => {}),
     initializeVault: vi.fn(async () => {}),
     mintJudgeDusdc: vi.fn(async () => {}),
-    setVaultFreeze: vi.fn(async () => {}),
+    setVaultFreeze: vi.fn(async () => null),
     updateVaultPolicy: vi.fn(async () => {}),
     withdrawToOwner: vi.fn(async () => {}),
     resolveQuarantine: vi.fn(async () => null),
@@ -164,14 +165,14 @@ function assertZeroForbiddenAndZeroSecrets(container: HTMLElement) {
   expect(container.innerHTML).not.toContain(agentSecret);
 }
 
-describe("Slice 3.3 PaymentsView Linear UI & State Guidance", () => {
+describe("ZNR402 PaymentsView Linear UI & State Guidance", () => {
   beforeEach(() => {
     mockSession = buildMockSession();
     mockVault = buildMockVault();
     mockX402 = buildMockX402();
   });
 
-  it("navigates to Payments when disconnected and expands safe MCP / SDK integration disclosure", () => {
+  it("navigates to Payments when disconnected, expands @znr402/mcp disclosure, and syncs rotated session key (R3-M4)", () => {
     const { container } = render(<ControlPlaneShell />);
 
     fireEvent.click(screen.getByRole("button", { name: "Payments" }));
@@ -188,12 +189,17 @@ describe("Slice 3.3 PaymentsView Linear UI & State Guidance", () => {
     expect(disclosureBtn).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(disclosureBtn);
     expect(disclosureBtn).toHaveAttribute("aria-expanded", "true");
+    expect(container.textContent).toContain("@znr402/mcp");
+    expect(container.textContent).toContain("Znr402Client");
     expect(
       screen.getAllByText(/<YOUR_AGENT_KEYPAIR_JSON>/).length,
     ).toBeGreaterThanOrEqual(2);
     expect(
       screen.getAllByText(/\/api\/x402\/alpha-feed/).length,
     ).toBeGreaterThanOrEqual(1);
+
+    fireEvent.click(screen.getByRole("button", { name: /Rotate Session Key/i }));
+    expect(mockVault.syncSessionAgentAddress).toHaveBeenCalledTimes(1);
 
     assertZeroForbiddenAndZeroSecrets(container);
   });

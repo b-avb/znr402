@@ -1,9 +1,9 @@
-import { AEGIS402_PROGRAM_ID } from "@aegis402/mcp/types";
+import { AEGIS402_PROGRAM_ID } from "@znr402/mcp/types";
 import { PublicKey } from "@solana/web3.js";
 import { z } from "zod";
 
 const DEFAULT_SOLANA_DEVNET_RPC = "https://api.devnet.solana.com";
-const SANDBOX_POLLAR_API_KEY = "pk_sandbox_aegis402_local_dev";
+const SANDBOX_POLLAR_API_KEY = "pk_sandbox_znr402_local_dev";
 
 const httpUrlSchema = z
   .string()
@@ -35,6 +35,8 @@ const solanaPubkeySchema = z
 export interface PublicAppConfig {
   readonly solanaRpcUrl: string;
   readonly solanaCluster: "devnet" | "mainnet-beta" | "custom";
+  readonly znrProgramId: PublicKey;
+  readonly znrProgramIdBase58: string;
   readonly aegisProgramId: PublicKey;
   readonly aegisProgramIdBase58: string;
   readonly pollarApiKey: string;
@@ -44,11 +46,13 @@ export interface PublicAppConfig {
 export function resolvePublicAppConfig(
   rawEnv: {
     readonly NEXT_PUBLIC_SOLANA_RPC_URL?: string | undefined;
+    readonly NEXT_PUBLIC_ZNR402_PROGRAM_ID?: string | undefined;
     readonly NEXT_PUBLIC_AEGIS402_PROGRAM_ID?: string | undefined;
     readonly NEXT_PUBLIC_POLLAR_API_KEY?: string | undefined;
   } = {
     // Direct property access is required so Next.js inlines NEXT_PUBLIC_* at build time.
     NEXT_PUBLIC_SOLANA_RPC_URL: process.env.NEXT_PUBLIC_SOLANA_RPC_URL,
+    NEXT_PUBLIC_ZNR402_PROGRAM_ID: process.env.NEXT_PUBLIC_ZNR402_PROGRAM_ID,
     NEXT_PUBLIC_AEGIS402_PROGRAM_ID: process.env.NEXT_PUBLIC_AEGIS402_PROGRAM_ID,
     NEXT_PUBLIC_POLLAR_API_KEY: process.env.NEXT_PUBLIC_POLLAR_API_KEY,
   },
@@ -58,10 +62,12 @@ export function resolvePublicAppConfig(
   const solanaRpcUrl = httpUrlSchema.parse(rpcCandidate);
 
   const programCandidate =
+    rawEnv.NEXT_PUBLIC_ZNR402_PROGRAM_ID?.trim() ||
     rawEnv.NEXT_PUBLIC_AEGIS402_PROGRAM_ID?.trim() ||
     AEGIS402_PROGRAM_ID.toBase58();
   const validatedProgramId = solanaPubkeySchema.parse(programCandidate);
-  const aegisProgramId = new PublicKey(validatedProgramId);
+  const znrProgramId = new PublicKey(validatedProgramId);
+  const znrProgramIdBase58 = znrProgramId.toBase58();
 
   const rawPollarKey = rawEnv.NEXT_PUBLIC_POLLAR_API_KEY?.trim() ?? "";
   const isPollarApiKeyConfigured = rawPollarKey.length > 0;
@@ -81,8 +87,10 @@ export function resolvePublicAppConfig(
   return Object.freeze({
     solanaRpcUrl,
     solanaCluster,
-    aegisProgramId,
-    aegisProgramIdBase58: aegisProgramId.toBase58(),
+    znrProgramId,
+    znrProgramIdBase58,
+    aegisProgramId: znrProgramId,
+    aegisProgramIdBase58: znrProgramIdBase58,
     pollarApiKey,
     isPollarApiKeyConfigured,
   });

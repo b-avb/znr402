@@ -1,7 +1,7 @@
 import * as anchorPkg from "@coral-xyz/anchor";
-import { AEGIS402_IDL } from "@aegis402/mcp/idl";
-import { deriveQuarantinePda, deriveVaultAddresses } from "@aegis402/mcp/pda";
-import { AEGIS402_PROGRAM_ID } from "@aegis402/mcp/types";
+import { AEGIS402_IDL } from "@znr402/mcp/idl";
+import { deriveQuarantinePda, deriveVaultAddresses } from "@znr402/mcp/pda";
+import { AEGIS402_PROGRAM_ID } from "@znr402/mcp/types";
 import { Connection, Keypair, SystemProgram } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
 import {
@@ -13,6 +13,7 @@ import {
   buildResolveQuarantineInstruction,
   decodeQuarantineRequestAccount,
   deriveQuarantinePdaBrowser,
+  deriveReceiptPdaBrowser,
   encodeCloseQuarantineData,
   encodeCreateQuarantineRequestData,
   encodeResolveQuarantineData,
@@ -30,7 +31,7 @@ const {
   Program,
 } = anchor;
 
-describe("Slice 3.4 Quarantine Borsh Codec vs Anchor IDL", () => {
+describe("ZNR402 Quarantine Borsh Codec vs Anchor IDL", () => {
   const ixCoder = new BorshInstructionCoder(
     AEGIS402_IDL as unknown as anchorPkg.Idl,
   );
@@ -38,9 +39,18 @@ describe("Slice 3.4 Quarantine Borsh Codec vs Anchor IDL", () => {
     AEGIS402_IDL as unknown as anchorPkg.Idl,
   );
 
-  it("matches Anchor BorshInstructionCoder byte-for-byte for create_quarantine_request, resolve_quarantine, and close_quarantine", () => {
+  it("matches Anchor BorshInstructionCoder byte-for-byte and rejects blank quarantine reasons (R1-B3)", () => {
     const invoiceHash = Uint8Array.from({ length: 32 }, (_, i) => (i * 5) & 0xff);
     const reason = "Prompt-injection override: 98.00 dUSDC drain to unlisted wallet";
+
+    expect(() =>
+      encodeCreateQuarantineRequestData({
+        requestId: 1n,
+        amount: 100n,
+        invoiceHash,
+        reason: "   ",
+      }),
+    ).toThrow(/empty or whitespace/i);
 
     const createBytes = encodeCreateQuarantineRequestData({
       requestId: 3n,
@@ -77,7 +87,7 @@ describe("Slice 3.4 Quarantine Borsh Codec vs Anchor IDL", () => {
     expect(Buffer.from(closeBytes)).toEqual(anchorCloseBytes);
   });
 
-  it("matches Anchor Program.methods accountsStrict keys & PDA derivation across all 3 quarantine instructions", async () => {
+  it("matches Anchor Program.methods accountsStrict keys & PDA derivation across all 3 quarantine instructions including R1-C1 PaymentReceipt", async () => {
     const owner = Keypair.generate().publicKey;
     const agentSigner = Keypair.generate().publicKey;
     const proposedRecipient = Keypair.generate().publicKey;
@@ -101,6 +111,12 @@ describe("Slice 3.4 Quarantine Borsh Codec vs Anchor IDL", () => {
     );
     expect(browserQpda.toBase58()).toBe(mcpQpda.address.toBase58());
     expect(browserBump).toBe(mcpQpda.bump);
+
+    const [paymentReceiptPda] = deriveReceiptPdaBrowser(
+      derived.vaultPolicy,
+      invoiceHash,
+      AEGIS402_PROGRAM_ID,
+    );
 
     const dummyProvider = new AnchorProvider(
       new Connection("https://api.devnet.solana.com", "confirmed"),
@@ -156,6 +172,8 @@ describe("Slice 3.4 Quarantine Borsh Codec vs Anchor IDL", () => {
         quarantineRequest: browserQpda,
         destinationTokenAccount,
         tokenProgram: SPL_TOKEN_PROGRAM_ID,
+        paymentReceipt: paymentReceiptPda,
+        systemProgram: SystemProgram.programId,
       })
       .instruction();
 
@@ -168,10 +186,12 @@ describe("Slice 3.4 Quarantine Borsh Codec vs Anchor IDL", () => {
       destinationTokenAccount,
       approve: false,
       freezeAgentOnReject: true,
+      invoiceHash,
       programId: AEGIS402_PROGRAM_ID,
     });
     expect(browserResolveIx.data).toEqual(anchorResolveIx.data);
     expect(browserResolveIx.keys).toEqual(anchorResolveIx.keys);
+    expect(browserResolveIx.keys).toHaveLength(9);
 
     const anchorCloseIx = await program.methods
       .closeQuarantine!()

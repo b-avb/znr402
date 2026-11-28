@@ -34,7 +34,7 @@ export default function createNextConfig(phase) {
     distDir: phase === PHASE_DEVELOPMENT_SERVER ? ".next-dev" : ".next",
     reactStrictMode: true,
     poweredByHeader: false,
-    transpilePackages: ["@aegis402/mcp"],
+    transpilePackages: ["@znr402/mcp"],
     async headers() {
       return [
         {
@@ -43,12 +43,19 @@ export default function createNextConfig(phase) {
         },
       ];
     },
-    webpack: (config, { isServer }) => {
+    webpack: (config, { isServer, webpack }) => {
       if (!isServer) {
+        config.plugins.push(
+          new webpack.NormalModuleReplacementPlugin(/^node:/, (resource) => {
+            resource.request = resource.request.replace(/^node:/, "");
+          }),
+        );
         config.resolve.fallback = {
           ...config.resolve.fallback,
           fs: false,
           net: false,
+          dns: false,
+          "dns/promises": false,
           tls: false,
           os: false,
           path: false,

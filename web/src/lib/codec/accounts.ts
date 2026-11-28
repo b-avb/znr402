@@ -4,7 +4,7 @@ import {
   MAX_VAULT_NAME_BYTES,
   MAX_WHITELIST_LEN,
   SECONDS_PER_DAY,
-} from "@aegis402/mcp/types";
+} from "@znr402/mcp/types";
 import type { PublicKey } from "@solana/web3.js";
 import { bytesToHex } from "@/lib/x402-browser";
 import {
@@ -104,7 +104,7 @@ export function decodeVaultPolicyAccount(raw: Uint8Array): DecodedVaultPolicy {
   if (nameLen > MAX_VAULT_NAME_BYTES || offset + nameLen > raw.byteLength) {
     throw new Error("Invalid VaultPolicy.vault_name length.");
   }
-  const vaultName = new TextDecoder().decode(
+  const vaultName = new TextDecoder("utf-8", { fatal: true }).decode(
     raw.subarray(offset, offset + nameLen),
   );
   offset += nameLen;
@@ -121,7 +121,13 @@ export function decodeVaultPolicyAccount(raw: Uint8Array): DecodedVaultPolicy {
   if (offset + 1 > raw.byteLength) {
     throw new Error("Unexpected EOF reading is_frozen.");
   }
-  const isFrozen = raw[offset] !== 0;
+  const frozenByte = raw[offset]!;
+  if (frozenByte !== 0 && frozenByte !== 1) {
+    throw new Error(
+      `Invalid boolean byte for VaultPolicy.is_frozen (${frozenByte}).`,
+    );
+  }
+  const isFrozen = frozenByte === 1;
   offset += 1;
 
   const whitelistLen = readU32LE(raw, offset);
@@ -299,9 +305,19 @@ export function decodeQuarantineRequestAccount(
   };
 }
 
+export const SPL_TOKEN_ACCOUNT_BYTES = 165;
+
 export function decodeSplTokenAccount(raw: Uint8Array): DecodedSplTokenAccount {
-  if (raw.byteLength < 72) {
-    throw new Error("Account data is too short to be an SPL TokenAccount.");
+  if (raw.byteLength !== SPL_TOKEN_ACCOUNT_BYTES) {
+    throw new Error(
+      `Invalid SPL TokenAccount byte length (${raw.byteLength}; expected 165).`,
+    );
+  }
+  const accountState = raw[108];
+  if (accountState !== 1 && accountState !== 2) {
+    throw new Error(
+      `Uninitialized or invalid SPL TokenAccount state (${String(accountState)}).`,
+    );
   }
   const mint = readPubkey(raw, 0);
   const owner = readPubkey(raw, 32);

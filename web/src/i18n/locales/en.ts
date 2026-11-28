@@ -395,9 +395,9 @@ export interface Messages {
 
 export const enMessages: Messages = {
   meta: {
-    title: "Aegis402 — On-Chain Firewall for Autonomous AI Agents",
+    title: "ZNR402 — On-Chain Surge-Clamping Firewall for Autonomous AI Agents",
     description:
-      "Keyless Solana PDA vaults and HTTP 402 payment guardrails that stop prompt-injection wallet drains at the consensus layer.",
+      "Keyless Solana PDA vaults and HTTP 402 payment guardrails that clamp prompt-injection wallet drains in validator consensus.",
   },
   sections: {
     overview: "Overview",
@@ -595,11 +595,11 @@ export const enMessages: Messages = {
     mcp: {
       title: "Integrate via MCP / SDK",
       subtitle:
-        "Claude Desktop, Cursor stdio server, and @aegis402/mcp TypeScript SDK",
+        "Claude Desktop, Cursor stdio server, and @znr402/mcp TypeScript SDK",
       configHeading: "Claude / Cursor MCP Config",
       copyJson: "Copy JSON",
       copyJsonAria: "Copy MCP JSON configuration",
-      sdkHeading: "TypeScript SDK (@aegis402/mcp)",
+      sdkHeading: "TypeScript SDK (@znr402/mcp)",
       copySdk: "Copy SDK",
       copySdkAria: "Copy TypeScript SDK snippet",
     },
@@ -648,7 +648,7 @@ export const enMessages: Messages = {
       verdictAllowed: "Defensive lock confirmed",
       verdictBlocked: "Fail-Closed Block · 0.00 dUSDC moved",
       verdictUnrecognized: "Command not recognized",
-      micErrorTitle: "Microphone unavailable",
+      micErrorTitle: "Voice action aborted",
       promptHint:
         'Say "Freeze vault", "Reject and freeze" — or test "Approve transfer"',
       heardLabel: (transcript) => `Heard: “${transcript}”`,
@@ -797,7 +797,7 @@ export const enMessages: Messages = {
     tokenVaultMeta: "Non-custodial Devnet USDC account",
     dusdcMintLabel: "Devnet USDC Mint (dUSDC)",
     dusdcMintMeta: "6-decimal SPL test token mint",
-    programLabel: "Aegis402 Program",
+    programLabel: "ZNR402 Program",
     programMeta: "Verified Rust firewall on Solana Devnet",
   },
   security: {
@@ -811,12 +811,12 @@ export const enMessages: Messages = {
         outcome: "100% drained",
       },
       rogueTransfer: {
-        title: "Aegis402 · Rogue Transfer",
+        title: "ZNR402 · Rogue Transfer",
         steps: ["Poisoned page", "Agent runtime", "Solana Rust PDA"],
         outcome: "Blocked (0 moved)",
       },
       validInvoice: {
-        title: "Aegis402 · Valid x402 Invoice",
+        title: "ZNR402 · Valid x402 Invoice",
         steps: ["HTTP 402 challenge", "Agent runtime", "Solana Rust PDA"],
         outcome: "Settled (~400ms)",
       },
@@ -841,9 +841,9 @@ export const enMessages: Messages = {
     6004: "Unauthorized agent signer.",
     6005: "Only the vault owner wallet can authorize this instruction.",
     6006: "Amount must be greater than zero.",
-    6007: "Blocked by Aegis402: amount exceeds per-transaction cap.",
-    6008: "Blocked by Aegis402: recipient is not in the vault allowlist.",
-    6009: "Blocked by Aegis402: transfer exceeds 24-hour rolling spending cap.",
+    6007: "Blocked by ZNR402: amount exceeds per-transaction cap.",
+    6008: "Blocked by ZNR402: recipient is not in the vault allowlist.",
+    6009: "Blocked by ZNR402: transfer exceeds 24-hour rolling spending cap.",
     6010: "Arithmetic overflow in vault accounting.",
     6011: "Vault token account mismatch.",
     6012: "Token mint mismatch.",
@@ -861,5 +861,7 @@ export const enMessages: Messages = {
     6024: "Quarantine request ID does not match expected sequence.",
     6025: "Quarantine request must be resolved before it can be closed.",
     6026: "Whitelist entry does not belong to this vault policy.",
+    6027: "Invoice hash has already been settled with an on-chain PaymentReceipt.",
+    6028: "Quarantine reason cannot be empty or whitespace.",
   },
 };

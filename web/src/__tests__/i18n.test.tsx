@@ -1,4 +1,4 @@
-import { AEGIS402_PROGRAM_ID } from "@aegis402/mcp/types";
+import { AEGIS402_PROGRAM_ID } from "@znr402/mcp/types";
 import type { Wallet } from "@solana/wallet-adapter-react";
 import { Keypair } from "@solana/web3.js";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -18,7 +18,10 @@ import {
 } from "@/i18n";
 import { formatBlockchainError } from "@/lib/aegis-errors";
 import { validatePolicyFormInput } from "@/lib/policy-form";
-import { buildSecurityAlertSpeech } from "@/lib/server/voice-alert";
+import {
+  buildSecurityAlertSpeech,
+  formatPhoneticBrandForElevenLabs,
+} from "@/lib/server/voice-alert";
 import { computeVaultPreview } from "@/lib/solana";
 import type { OwnerSessionContextValue } from "@/types/wallet";
 
@@ -143,7 +146,7 @@ function buildMockVault(
     refreshVaultState: vi.fn(async () => {}),
     initializeVault: vi.fn(async () => {}),
     mintJudgeDusdc: vi.fn(async () => {}),
-    setVaultFreeze: vi.fn(async () => {}),
+    setVaultFreeze: vi.fn(async () => null),
     updateVaultPolicy: vi.fn(async () => {}),
     withdrawToOwner: vi.fn(async () => {}),
     resolveQuarantine: vi.fn(async () => null),
@@ -219,7 +222,7 @@ describe("i18n Localization System (EN / ES / PT)", () => {
       setDefenseMode: vi.fn(),
       setCustomTargetUrl: vi.fn(),
       runPromptInjectionSimulation: vi.fn(async () => {}),
-      handleResolveQuarantine: vi.fn(async () => {}),
+      handleResolveQuarantine: vi.fn(async () => null),
       handleCloseQuarantine: vi.fn(async () => {}),
       triggerFailClosedVoiceKillSwitch: vi.fn(async () => {}),
       finishVoiceCaptureNow: vi.fn(),
@@ -410,7 +413,19 @@ describe("i18n Localization System (EN / ES / PT)", () => {
       "identificador de cofre",
     );
 
-    // 5. Out-of-Band voice speech
+    // 5. Out-of-Band voice speech & ElevenLabs phonetic Zener pronunciation
+    const speechEn = buildSecurityAlertSpeech({
+      eventType: "consensus_blocked",
+      amountFormatted: "98.00 dUSDC",
+      recipientShort: "Atkr…9xVq",
+      errorCode: "ExceedsMaxPerTx",
+      locale: "en",
+    });
+    expect(speechEn).toContain("ZNR402 security alert");
+    expect(formatPhoneticBrandForElevenLabs(speechEn, "en")).toContain(
+      "Zener four-oh-two",
+    );
+
     const speechEs = buildSecurityAlertSpeech({
       eventType: "consensus_blocked",
       amountFormatted: "98.00 dUSDC",
@@ -418,7 +433,10 @@ describe("i18n Localization System (EN / ES / PT)", () => {
       errorCode: "ExceedsMaxPerTx",
       locale: "es",
     });
-    expect(speechEs).toContain("Alerta de seguridad de Aegis 402");
+    expect(speechEs).toContain("Alerta de seguridad de ZNR402");
+    expect(formatPhoneticBrandForElevenLabs(speechEs, "es")).toContain(
+      "Zéner cuatro cero dos",
+    );
 
     const speechPt = buildSecurityAlertSpeech({
       eventType: "consensus_blocked",
@@ -427,7 +445,10 @@ describe("i18n Localization System (EN / ES / PT)", () => {
       errorCode: "ExceedsMaxPerTx",
       locale: "pt",
     });
-    expect(speechPt).toContain("Alerta de segurança do Aegis 402");
+    expect(speechPt).toContain("Alerta de segurança do ZNR402");
+    expect(formatPhoneticBrandForElevenLabs(speechPt, "pt")).toContain(
+      "Zener quatro zero dois",
+    );
 
     // 6. /poisoned-invoice preserves untrusted DOM payload attribute in ES & PT
     const { container } = render(

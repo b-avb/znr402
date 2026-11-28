@@ -1,7 +1,7 @@
 "use client";
 
 import { useConnection } from "@solana/wallet-adapter-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useOwnerWallet } from "@/hooks/useOwnerWallet";
 import { useVaultControl } from "@/hooks/useVaultControl";
 import { useI18n } from "@/i18n";
@@ -35,6 +35,7 @@ export function useX402Payment(): UseX402PaymentResult {
   const [phase, setPhase] = useState<X402PaymentPhase>("idle");
   const [paymentError, setPaymentError] = useState<string | null>(null);
   const [trace, setTrace] = useState<X402SettlementTrace | null>(null);
+  const settlingLockRef = useRef<boolean>(false);
 
   const activeVaultPolicy = vaultPreview?.vaultPolicy ?? null;
   useEffect(() => {
@@ -50,6 +51,9 @@ export function useX402Payment(): UseX402PaymentResult {
   }, []);
 
   const settleAlphaFeed = useCallback(async () => {
+    if (settlingLockRef.current) {
+      return;
+    }
     if (!connected || !ownerPublicKey || !vaultPreview || !onChainPolicy) {
       setPaymentError(m.payments.errors.initFirst);
       setPhase("error");
@@ -69,6 +73,7 @@ export function useX402Payment(): UseX402PaymentResult {
       return;
     }
 
+    settlingLockRef.current = true;
     setPaymentError(null);
     try {
       const result = await executeAutonomousAlphaFeedSettlement({
@@ -85,6 +90,8 @@ export function useX402Payment(): UseX402PaymentResult {
     } catch (err: unknown) {
       setPaymentError(formatBlockchainError(err, locale));
       setPhase("error");
+    } finally {
+      settlingLockRef.current = false;
     }
   }, [
     connected,

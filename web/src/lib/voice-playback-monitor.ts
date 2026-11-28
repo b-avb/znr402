@@ -3,6 +3,7 @@ import type { VoiceAlertResponse } from "@/lib/server/voice-alert";
 export interface VoicePlaybackSnapshot {
   readonly visible: boolean;
   readonly playing: boolean;
+  readonly hudOpen: boolean;
   readonly payload: VoiceAlertResponse | null;
   readonly startedAt: number;
 }
@@ -20,11 +21,14 @@ const WAVEFORM_SAMPLES = 64;
 let snapshot: VoicePlaybackSnapshot = {
   visible: false,
   playing: false,
+  hudOpen: false,
   payload: null,
   startedAt: 0,
 };
 
 const listeners = new Set<() => void>();
+const killSwitchListeners = new Set<() => void>();
+let pendingKillSwitchRequest = false;
 let activeAudio: HTMLAudioElement | null = null;
 let sharedAudioCtx: AudioContext | null = null;
 let activeAnalyser: AnalyserNode | null = null;
@@ -43,6 +47,40 @@ function emitSnapshot(next: VoicePlaybackSnapshot) {
   for (const listener of listeners) {
     listener();
   }
+}
+
+export function setVoiceHudOpenState(open: boolean): void {
+  if (snapshot.hudOpen === open) {
+    return;
+  }
+  emitSnapshot({
+    ...snapshot,
+    hudOpen: open,
+  });
+}
+
+export function requestGlobalVoiceKillSwitch(): void {
+  pendingKillSwitchRequest = true;
+  for (const listener of killSwitchListeners) {
+    listener();
+  }
+}
+
+export function consumeGlobalVoiceKillSwitchRequest(): boolean {
+  if (!pendingKillSwitchRequest) {
+    return false;
+  }
+  pendingKillSwitchRequest = false;
+  return true;
+}
+
+export function subscribeGlobalVoiceKillSwitch(
+  listener: () => void,
+): () => void {
+  killSwitchListeners.add(listener);
+  return () => {
+    killSwitchListeners.delete(listener);
+  };
 }
 
 function clearTimers() {
@@ -215,6 +253,7 @@ export function playMonitoredVoiceAlert(
   emitSnapshot({
     visible: true,
     playing: true,
+    hudOpen: snapshot.hudOpen,
     payload,
     startedAt,
   });

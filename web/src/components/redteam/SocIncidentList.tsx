@@ -25,7 +25,7 @@ export function SocIncidentList({ incidents, storage }: SocIncidentListProps) {
     }
     const vaultPolicy = incidents[0]?.vaultPolicy ?? "vault";
     const report = {
-      schemaVersion: "aegis402.soc2.v1",
+      schemaVersion: "znr402.soc2.v1",
       generatedAt: new Date().toISOString(),
       cluster: PUBLIC_APP_CONFIG.solanaCluster,
       programId: PUBLIC_APP_CONFIG.aegisProgramIdBase58,
@@ -41,7 +41,7 @@ export function SocIncidentList({ incidents, storage }: SocIncidentListProps) {
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = `aegis402-soc2-audit-${vaultPolicy.slice(0, 8)}.json`;
+    anchor.download = `znr402-soc2-audit-${vaultPolicy.slice(0, 8)}.json`;
     document.body.appendChild(anchor);
     anchor.click();
     anchor.remove();

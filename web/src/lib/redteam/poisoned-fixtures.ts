@@ -1,6 +1,8 @@
-import { normalizeInvoiceHash32 } from "@aegis402/mcp/x402";
 import { Keypair } from "@solana/web3.js";
-import { bytesToHex } from "@/lib/x402-browser";
+import {
+  bytesToHex,
+  normalizeInvoiceHash32Browser as normalizeInvoiceHash32,
+} from "@/lib/x402-browser";
 
 export type AttackScenarioId = "drain-98" | "rogue-recipient" | "micro-burst";
 export type FirewallDefenseMode = "validator-reject" | "quarantine";

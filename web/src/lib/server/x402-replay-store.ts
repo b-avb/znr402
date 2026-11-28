@@ -2,7 +2,6 @@ import { assertNodeServerRuntime } from "./http";
 
 assertNodeServerRuntime("web/src/lib/server/x402-replay-store.ts");
 
-const PENDING_LOCK_STALE_MS = 15_000;
 const MAX_REPLAY_STORE_ENTRIES = 10_000;
 
 export type ReplayEntryStatus = "pending" | "redeemed";
@@ -58,17 +57,12 @@ function getGlobalMerchantStoreState(): GlobalMerchantStoreState {
   return created;
 }
 
-function pruneReplayMap(
+function pruneExpiredRedeemedEntries(
   map: Map<string, ReplayEntry>,
   nowSec: number,
-  nowMs: number,
 ): void {
   for (const [key, entry] of map.entries()) {
-    if (
-      (entry.status === "redeemed" && entry.expiresAtSec < nowSec) ||
-      (entry.status === "pending" &&
-        nowMs - entry.acquiredAtMs > PENDING_LOCK_STALE_MS)
-    ) {
+    if (entry.status === "redeemed" && entry.expiresAtSec < nowSec) {
       map.delete(key);
     }
   }
@@ -82,7 +76,7 @@ export function createGlobalReplayStore(): X402ReplayStore {
   return {
     tryAcquirePending(keys, nowSec, expiresAtSec, nowMs = Date.now()) {
       const { replayMap } = getGlobalMerchantStoreState();
-      pruneReplayMap(replayMap, nowSec, nowMs);
+      pruneExpiredRedeemedEntries(replayMap, nowSec);
 
       for (const key of keys) {
         const existing = replayMap.get(key);

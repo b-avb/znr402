@@ -85,14 +85,14 @@ export function McpIntegrationDisclosure({
   const mcpConfigJson = JSON.stringify(
     {
       mcpServers: {
-        aegis402: {
+        znr402: {
           command: "npx",
-          args: ["-y", "@aegis402/mcp"],
+          args: ["-y", "@znr402/mcp"],
           env: {
             SOLANA_RPC_URL: PUBLIC_APP_CONFIG.solanaRpcUrl,
-            AEGIS402_PROGRAM_ID: PUBLIC_APP_CONFIG.aegisProgramIdBase58,
-            AEGIS402_VAULT_POLICY: activeVaultPolicy,
-            AEGIS402_AGENT_KEYPAIR: keypairValue,
+            ZNR402_PROGRAM_ID: PUBLIC_APP_CONFIG.aegisProgramIdBase58,
+            ZNR402_VAULT_POLICY: activeVaultPolicy,
+            ZNR402_AGENT_KEYPAIR: keypairValue,
           },
         },
       },
@@ -102,21 +102,21 @@ export function McpIntegrationDisclosure({
   );
 
   const sdkSnippet = [
-    `import { Aegis402Client } from "@aegis402/mcp";`,
+    `import { Znr402Client } from "@znr402/mcp";`,
     `import { Keypair } from "@solana/web3.js";`,
     ``,
     `const agentKeypair = Keypair.fromSecretKey(`,
     `  Uint8Array.from(JSON.parse(${JSON.stringify(keypairValue)})),`,
     `);`,
     ``,
-    `const client = new Aegis402Client({`,
+    `const client = new Znr402Client({`,
     `  rpcUrl: "${PUBLIC_APP_CONFIG.solanaRpcUrl}",`,
     `  programId: "${PUBLIC_APP_CONFIG.aegisProgramIdBase58}",`,
     `  vaultPolicy: "${activeVaultPolicy}",`,
     `  agentKeypair,`,
     `});`,
     ``,
-    `const result = await client.fetchWithAegis402("${endpointUrl}");`,
+    `const result = await client.fetchWithZnr402("${endpointUrl}");`,
   ].join("\n");
 
   return (

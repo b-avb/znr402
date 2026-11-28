@@ -77,7 +77,7 @@ export function FirewallGraphic() {
           {m.graphic.x402Client}
         </text>
 
-        {/* Center Focal Node: Aegis402 PDA Firewall */}
+        {/* Center Focal Node: ZNR402 PDA Firewall */}
         <rect
           x="170"
           y="22"
@@ -101,7 +101,7 @@ export function FirewallGraphic() {
           fontSize="11"
           fontWeight="600"
         >
-          Aegis402
+          ZNR402
         </text>
         <text
           x="220"

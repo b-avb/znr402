@@ -6,7 +6,10 @@ import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { useI18n } from "@/i18n";
 import type { VoiceAudioTelemetryFrame } from "@/lib/voice-hud-session";
-import { readVoicePlaybackTelemetry } from "@/lib/voice-playback-monitor";
+import {
+  readVoicePlaybackTelemetry,
+  setVoiceHudOpenState,
+} from "@/lib/voice-playback-monitor";
 
 export type VoiceHudPhase =
   | "idle"
@@ -73,6 +76,15 @@ export function VoiceKillSwitchHud({
   const [liveVoiceLocked, setLiveVoiceLocked] = useState(false);
   const [liveDb, setLiveDb] = useState(-60);
   const [remainingSec, setRemainingSec] = useState(7.2);
+
+  useEffect(() => {
+    setVoiceHudOpenState(open);
+    return () => {
+      if (open) {
+        setVoiceHudOpenState(false);
+      }
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) {
@@ -412,7 +424,7 @@ export function VoiceKillSwitchHud({
         </div>
 
         {/* Footer Controls */}
-        <div className="flex items-center justify-between gap-3 px-5 py-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-5 py-3.5">
           <span className="font-mono text-[11px] text-zinc-500">
             {hud.invariantNote}
           </span>

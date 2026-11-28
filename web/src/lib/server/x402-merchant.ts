@@ -157,7 +157,7 @@ export async function handleAlphaFeedRequest(
     return noStoreJson(
       {
         error: "Payment Required",
-        scheme: "aegis402-x402",
+        scheme: "znr402-x402",
         network: "solana-devnet",
         amount: amountStr,
         amountFormatted: ALPHA_FEED_AMOUNT_FORMATTED,
@@ -290,11 +290,13 @@ export async function handleAlphaFeedRequest(
     );
   }
 
+  let redeemed = false;
   try {
     const verification = await verifyOnChainPaymentReceipt({
       connection,
       programId,
       assets,
+      proofSignature: proof.signature,
       proofVaultPolicyPk,
       proofReceiptPdaPk,
       proofAmount,
@@ -303,7 +305,6 @@ export async function handleAlphaFeedRequest(
     });
 
     if (!verification.ok) {
-      replayStore.releasePending(lockKeys);
       return noStoreJson(
         { error: verification.error, code: verification.code },
         verification.status,
@@ -311,6 +312,7 @@ export async function handleAlphaFeedRequest(
     }
 
     replayStore.markRedeemed(lockKeys, lockExpiresAtSec);
+    redeemed = true;
     const { decoded } = verification;
 
     return noStoreJson(
@@ -356,7 +358,6 @@ export async function handleAlphaFeedRequest(
       200,
     );
   } catch {
-    replayStore.releasePending(lockKeys);
     return noStoreJson(
       {
         error: "Unable to verify PaymentReceipt account on Solana Devnet.",
@@ -364,5 +365,9 @@ export async function handleAlphaFeedRequest(
       },
       503,
     );
+  } finally {
+    if (!redeemed) {
+      replayStore.releasePending(lockKeys);
+    }
   }
 }

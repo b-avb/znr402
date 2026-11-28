@@ -1,4 +1,4 @@
-import { AEGIS402_PROGRAM_ID } from "@aegis402/mcp/types";
+import { AEGIS402_PROGRAM_ID } from "@znr402/mcp/types";
 import { WalletReadyState, type WalletName } from "@solana/wallet-adapter-base";
 import type { Wallet } from "@solana/wallet-adapter-react";
 import { Keypair, PublicKey } from "@solana/web3.js";
@@ -150,7 +150,7 @@ function buildMockVault(
     refreshVaultState: vi.fn(async () => {}),
     initializeVault: vi.fn(async () => {}),
     mintJudgeDusdc: vi.fn(async () => {}),
-    setVaultFreeze: vi.fn(async () => {}),
+    setVaultFreeze: vi.fn(async () => null),
     updateVaultPolicy: vi.fn(async () => {}),
     withdrawToOwner: vi.fn(async () => {}),
     resolveQuarantine: vi.fn(async () => null),
@@ -169,7 +169,7 @@ function assertZeroForbiddenStrings(container: HTMLElement) {
   expect(text).not.toContain("--");
 }
 
-describe("Aegis402 Minimal Control Plane & Slice 3.2 Vault/Faucet Controls", () => {
+describe("ZNR402 Minimal Control Plane & Vault/Faucet Controls", () => {
   beforeEach(() => {
     const phantom = makeMockWallet("Phantom", WalletReadyState.Installed);
     const solflare = makeMockWallet(
@@ -189,7 +189,7 @@ describe("Aegis402 Minimal Control Plane & Slice 3.2 Vault/Faucet Controls", () 
   it("renders minimal left-sidebar shell and working Overview, Policy, Addresses, and Security views", () => {
     const { container } = render(<ControlPlaneShell />);
 
-    expect(screen.getAllByText("Aegis402").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("ZNR402").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("Solana Devnet")).toBeInTheDocument();
 
     expect(
@@ -221,7 +221,13 @@ describe("Aegis402 Minimal Control Plane & Slice 3.2 Vault/Faucet Controls", () 
     assertZeroForbiddenStrings(container);
   });
 
-  it("supports Pollar, Phantom, and Devnet Sandbox Signer in ConnectWalletModal", async () => {
+  it("supports Pollar, Phantom, and Devnet Sandbox Signer in ConnectWalletModal and blocks unsafe installUrl schemes (R3-L7)", async () => {
+    const rogueWallet = makeMockWallet(
+      "RogueWallet",
+      WalletReadyState.NotDetected,
+      "javascript:alert(1)",
+    );
+    mockWallets = [...mockWallets, rogueWallet];
     mockSession = buildMockSession({ isConnectModalOpen: true });
 
     const { container } = render(<ControlPlaneShell />);
@@ -229,6 +235,11 @@ describe("Aegis402 Minimal Control Plane & Slice 3.2 Vault/Faucet Controls", () 
     expect(
       screen.getByRole("dialog", { name: "Connect Owner Wallet" }),
     ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /RogueWallet/i }));
+    expect(
+      screen.queryByRole("link", { name: /Install browser extension/i }),
+    ).toBeNull();
 
     fireEvent.click(
       screen.getByRole("button", { name: /Continue with Pollar/i }),

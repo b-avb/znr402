@@ -104,4 +104,55 @@ describe("OwnerSessionProvider wallet switching", () => {
     expect(result.current.authSource).toBe("pollar-embedded");
     expect(result.current.address).toBe(pollarOwner.toBase58());
   });
+
+  it("logs out external Pollar session and switches to Sandbox Signer on connectSandboxSigner while keeping embedded Pollar co-signing intact (R3-M5)", async () => {
+    mockWalletAdapterState = {
+      ...mockWalletAdapterState,
+      connected: false,
+      publicKey: null,
+      wallet: null,
+    };
+    mockPollarBridgeState = {
+      ...mockPollarBridgeState,
+      isAuthenticated: true,
+      verified: true,
+      solanaAddress: pollarOwner.toBase58(),
+      solanaWalletInfo: { custody: "external" },
+      getClient: () => ({
+        signSolanaTransaction: vi.fn(),
+      }),
+    };
+
+    const { result, unmount } = renderHook(() => useOwnerWallet(), {
+      wrapper,
+    });
+    expect(result.current.authSource).toBe("pollar-external");
+    expect(result.current.address).toBe(pollarOwner.toBase58());
+
+    await act(async () => {
+      result.current.connectSandboxSigner();
+    });
+
+    expect(mockPollarBridgeState.logout).toHaveBeenCalledTimes(1);
+    expect(result.current.authSource).toBe("devnet-sandbox");
+    expect(result.current.address).not.toBe(pollarOwner.toBase58());
+    unmount();
+
+    // Embedded Pollar co-signing stays authenticated (logout NOT called)
+    const embeddedLogout = vi.fn();
+    mockPollarBridgeState = {
+      ...mockPollarBridgeState,
+      solanaWalletInfo: { custody: "internal" },
+      logout: embeddedLogout,
+      getClient: null,
+    };
+    const { result: embeddedRes } = renderHook(() => useOwnerWallet(), {
+      wrapper,
+    });
+    await act(async () => {
+      embeddedRes.current.connectSandboxSigner();
+    });
+    expect(embeddedLogout).not.toHaveBeenCalled();
+    expect(embeddedRes.current.authSource).toBe("devnet-sandbox");
+  });
 });

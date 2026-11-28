@@ -1,4 +1,4 @@
-import { MAX_WHITELIST_LEN } from "@aegis402/mcp/types";
+import { MAX_WHITELIST_LEN } from "@znr402/mcp/types";
 import { PublicKey } from "@solana/web3.js";
 import type { PolicyDraftInput } from "@/hooks/useVaultControl";
 import { DEFAULT_LOCALE, getMessages, type Locale } from "@/i18n";
