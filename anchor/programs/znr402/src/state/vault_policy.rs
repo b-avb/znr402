@@ -41,8 +41,9 @@ impl VaultPolicy {
     }
 
     /// Validates per-tx cap, allowlist (via scalable PDA or legacy inline Vec),
-    /// and fixed-anchor 24-hour tumbling epoch spending cap (`R1-C3`: resets once
-    /// `now.saturating_sub(window_start_ts) >= SECONDS_PER_DAY`), then updates spend accounting.
+    /// and 24-hour inactivity-clamped spending cap (resets only when
+    /// `now.saturating_sub(window_start_ts) > SECONDS_PER_DAY`, and updates
+    /// `window_start_ts = now` on every valid spend so no 24-hour span can exceed `daily_cap`).
     pub fn validate_and_record_spend(
         &mut self,
         signer: &Pubkey,
@@ -57,8 +58,7 @@ impl VaultPolicy {
         let is_whitelisted = has_whitelist_pda || self.whitelist.contains(recipient);
         require!(is_whitelisted, ZnrError::RecipientNotWhitelisted);
 
-        if now.saturating_sub(self.window_start_ts) >= SECONDS_PER_DAY {
-            self.window_start_ts = now;
+        if now.saturating_sub(self.window_start_ts) > SECONDS_PER_DAY {
             self.spent_in_window = 0;
         }
 
@@ -72,6 +72,7 @@ impl VaultPolicy {
         );
 
         self.spent_in_window = updated_window_spend;
+        self.window_start_ts = now;
         self.record_settled(amount)
     }
 
@@ -152,7 +153,7 @@ mod tests {
     }
 
     #[test]
-    fn rolling_window_resets_after_24h() {
+    fn rolling_window_resets_only_after_strictly_more_than_24h_idle() {
         let agent = Pubkey::new_unique();
         let merchant = Pubkey::new_unique();
         let mut policy = sample_policy(agent, merchant);
@@ -160,28 +161,80 @@ mod tests {
         policy
             .validate_and_record_spend(&agent, &merchant, false, 5_000_000, 1_100)
             .unwrap();
+        assert_eq!(policy.window_start_ts, 1_100);
+
         policy
             .validate_and_record_spend(&agent, &merchant, false, 5_000_000, 1_200)
             .unwrap();
+        assert_eq!(policy.window_start_ts, 1_200);
         assert_eq!(policy.spent_in_window, 10_000_000);
 
-        // Next 3M exceeds 12M daily cap inside same window
+        // Next 3M exceeds 12M daily cap inside active window, without mutating window_start_ts
         let err = policy.validate_and_record_spend(&agent, &merchant, false, 3_000_000, 1_300);
-        assert!(err.is_err());
+        assert_eq!(err, Err(error!(ZnrError::ExceedsDailyCap)));
+        assert_eq!(policy.window_start_ts, 1_200);
 
         // Negative clock skew (now < window_start_ts) does not reset the window
         assert!(policy
             .validate_and_record_spend(&agent, &merchant, false, 3_000_000, 900)
             .is_err());
 
-        // After 24h, window resets and spend succeeds
-        let next_day = 1_000 + SECONDS_PER_DAY;
+        // Exact 24h boundary (elapsed == SECONDS_PER_DAY) does NOT reset yet
+        let exact_boundary = 1_200 + SECONDS_PER_DAY;
+        assert_eq!(
+            policy.validate_and_record_spend(&agent, &merchant, false, 3_000_000, exact_boundary),
+            Err(error!(ZnrError::ExceedsDailyCap))
+        );
+
+        // Strictly > 24h after last valid payment resets counter and succeeds
+        let after_idle_24h = 1_200 + SECONDS_PER_DAY + 1;
         policy
-            .validate_and_record_spend(&agent, &merchant, false, 5_000_000, next_day)
+            .validate_and_record_spend(&agent, &merchant, false, 5_000_000, after_idle_24h)
             .unwrap();
-        assert_eq!(policy.window_start_ts, next_day);
+        assert_eq!(policy.window_start_ts, after_idle_24h);
         assert_eq!(policy.spent_in_window, 5_000_000);
         assert_eq!(policy.total_settled, 15_000_000);
+    }
+
+    #[test]
+    fn boundary_burst_just_before_24h_of_first_payment_fails_with_6009() {
+        let agent = Pubkey::new_unique();
+        let merchant = Pubkey::new_unique();
+        let mut policy = sample_policy(agent, merchant);
+
+        // 1. Initial small payment at t0 = 1_000 (2.00 dUSDC of 12.00 dUSDC cap)
+        let t0 = 1_000;
+        policy
+            .validate_and_record_spend(&agent, &merchant, false, 2_000_000, t0)
+            .unwrap();
+        assert_eq!(policy.window_start_ts, t0);
+        assert_eq!(policy.spent_in_window, 2_000_000);
+
+        // 2. Spend almost the entire remaining cap right before 24h from t0 elapses
+        let just_before_1 = t0 + SECONDS_PER_DAY - 10;
+        let just_before_2 = t0 + SECONDS_PER_DAY - 5;
+        policy
+            .validate_and_record_spend(&agent, &merchant, false, 5_000_000, just_before_1)
+            .unwrap();
+        policy
+            .validate_and_record_spend(&agent, &merchant, false, 4_500_000, just_before_2)
+            .unwrap();
+        assert_eq!(policy.spent_in_window, 11_500_000);
+        assert_eq!(policy.window_start_ts, just_before_2);
+
+        // 3. Advance clock a few seconds past t0 + 24h (10 seconds after just_before_2)
+        // Next 1.00 dUSDC payment MUST fail with ExceedsDailyCap (6009)
+        let shortly_after_first_24h = t0 + SECONDS_PER_DAY + 5;
+        let err = policy.validate_and_record_spend(
+            &agent,
+            &merchant,
+            false,
+            1_000_000,
+            shortly_after_first_24h,
+        );
+        assert_eq!(err, Err(error!(ZnrError::ExceedsDailyCap)));
+        assert_eq!(policy.spent_in_window, 11_500_000);
+        assert_eq!(policy.window_start_ts, just_before_2);
     }
 
     #[test]

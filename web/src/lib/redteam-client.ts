@@ -30,6 +30,7 @@ import {
   buildCreateAssociatedTokenAccountIdempotentInstruction,
   buildCreateQuarantineRequestInstruction,
   buildExecuteX402PaymentInstruction,
+  computeRemainingDailyBudget,
   decodeQuarantineRequestAccount,
   decodeWhitelistEntryAccount,
   deriveAssociatedTokenAddress,
@@ -241,14 +242,10 @@ export async function executeValidatorConsensusRejection(params: {
     );
 
     const nowSec = BigInt(Math.floor(Date.now() / 1000));
-    const windowActive =
-      nowSec >= onChainPolicy.windowStartTs &&
-      nowSec - onChainPolicy.windowStartTs < 86_400n;
-    const spentInWindow = windowActive ? onChainPolicy.spentInWindow : 0n;
-    const remainingInWindow =
-      onChainPolicy.dailyCap > spentInWindow
-        ? onChainPolicy.dailyCap - spentInWindow
-        : 0n;
+    const remainingInWindow = computeRemainingDailyBudget(
+      onChainPolicy,
+      nowSec,
+    );
 
     let stepRaw: bigint;
     if (

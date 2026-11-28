@@ -413,8 +413,7 @@ export class MockZnrProgramAdapter implements Znr402ProgramAdapter {
     }
 
     const now = this.nowFn();
-    if (now >= policy.windowStartTs && now - policy.windowStartTs >= SECONDS_PER_DAY) {
-      policy.windowStartTs = now;
+    if (now > policy.windowStartTs && now - policy.windowStartTs > SECONDS_PER_DAY) {
       policy.spentInWindow = 0n;
     }
 
@@ -444,6 +443,7 @@ export class MockZnrProgramAdapter implements Znr402ProgramAdapter {
     vaultToken.amount -= params.amount;
     destAcc.amount += params.amount;
     policy.spentInWindow = updatedSpent;
+    policy.windowStartTs = now;
     policy.totalSettled += params.amount;
 
     const signature = this.nextSignature(1);

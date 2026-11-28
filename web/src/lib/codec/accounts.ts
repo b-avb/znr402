@@ -329,10 +329,10 @@ export function computeRemainingDailyBudget(
   policy: DecodedVaultPolicy,
   nowUnixSec = BigInt(Math.floor(Date.now() / 1000)),
 ): bigint {
-  const elapsed =
-    nowUnixSec > policy.windowStartTs ? nowUnixSec - policy.windowStartTs : 0n;
-  const effectiveSpent =
-    elapsed >= SECONDS_PER_DAY ? 0n : policy.spentInWindow;
+  const windowResetPending =
+    nowUnixSec > policy.windowStartTs &&
+    nowUnixSec - policy.windowStartTs > SECONDS_PER_DAY;
+  const effectiveSpent = windowResetPending ? 0n : policy.spentInWindow;
   return policy.dailyCap > effectiveSpent
     ? policy.dailyCap - effectiveSpent
     : 0n;

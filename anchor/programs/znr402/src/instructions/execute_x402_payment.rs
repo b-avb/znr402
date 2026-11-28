@@ -72,7 +72,7 @@ pub struct ExecuteX402Payment<'info> {
 /// 3. `amount` must not exceed `max_per_tx`.
 /// 4. `recipient` must not be `vault_policy` or `vault_authority` (`R1-C5a`), must have a valid
 ///    `whitelist_entry` PDA or be in `vault_policy.whitelist`, and must own `destination_token_account`.
-/// 5. Fixed-anchor 24h tumbling window spend (`Clock`, `R1-C3`) must not exceed `daily_cap`.
+/// 5. 24h inactivity-clamped window spend (`Clock`, resets after `> SECONDS_PER_DAY` idle) must not exceed `daily_cap`.
 /// Writes an immutable `PaymentReceipt` PDA preventing invoice replay attacks.
 pub fn handler(
     ctx: Context<ExecuteX402Payment>,

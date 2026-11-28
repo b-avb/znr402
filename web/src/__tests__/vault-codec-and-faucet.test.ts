@@ -548,12 +548,15 @@ describe("ZNR402 Vault Borsh Codec (Byte-for-Byte Anchor IDL Equivalence)", () =
       /invalid spl tokenaccount state/i,
     );
 
-    // Inside active 24h window -> 25.00 - 7.50 = 17.50 dUSDC
+    // Inside active 24h window (including exact 86_400s boundary) -> 25.00 - 7.50 = 17.50 dUSDC
     expect(computeRemainingDailyBudget(decoded, 1_700_000_500n)).toBe(
       17_500_000n,
     );
-    // After 86_400s -> full 25.00 dUSDC restored
     expect(computeRemainingDailyBudget(decoded, 1_700_086_400n)).toBe(
+      17_500_000n,
+    );
+    // Strictly > 86_400s (86_401s) -> full 25.00 dUSDC restored
+    expect(computeRemainingDailyBudget(decoded, 1_700_086_401n)).toBe(
       25_000_000n,
     );
   });

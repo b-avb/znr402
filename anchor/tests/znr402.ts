@@ -351,6 +351,9 @@ describe("znr402 — On-Chain Rust PDA Firewall & x402 Adversarial Suite", () =>
     );
 
     // 5b. Split-tx loop to whitelisted merchant: 2.00 already spent + 5.00 + 5.00 = 12.00 (ok), next 1.00 -> ExceedsDailyCap
+    const policyBeforeSplit = await program.account.vaultPolicy.fetch(vaultPolicyPda);
+    await new Promise((r) => setTimeout(r, 1100));
+
     for (const idx of [1, 2]) {
       const splitHash = sha256Bytes(`split-drain-legit-${idx}`);
       const splitReceipt = deriveReceiptPda(
@@ -379,6 +382,11 @@ describe("znr402 — On-Chain Rust PDA Firewall & x402 Adversarial Suite", () =>
         .signers([agentSigner])
         .rpc();
     }
+
+    const policyAfterSplit = await program.account.vaultPolicy.fetch(vaultPolicyPda);
+    expect(policyAfterSplit.windowStartTs.toNumber()).to.be.greaterThan(
+      policyBeforeSplit.windowStartTs.toNumber()
+    );
 
     const overflowHash = sha256Bytes("split-drain-overflow-13-usdc");
     const overflowReceipt = deriveReceiptPda(
@@ -409,6 +417,11 @@ describe("znr402 — On-Chain Rust PDA Firewall & x402 Adversarial Suite", () =>
         .signers([agentSigner])
         .rpc(),
       "ExceedsDailyCap"
+    );
+
+    const policyAfterRejected = await program.account.vaultPolicy.fetch(vaultPolicyPda);
+    expect(policyAfterRejected.windowStartTs.toNumber()).to.equal(
+      policyAfterSplit.windowStartTs.toNumber()
     );
   });
 

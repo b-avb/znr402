@@ -155,6 +155,12 @@ describe("Znr402Client & M2 SDK Security Hardening", () => {
     expect(typeof beforeReset.windowResetsAt).toBe("string");
 
     currentNow = windowStart + 86_400n;
+    const atExactBoundary = await client.getVaultStatus();
+    expect(atExactBoundary.windowResetPending).toBe(false);
+    expect(atExactBoundary.effectiveSpentInWindowRaw).toBe("7000000");
+    expect(atExactBoundary.remainingDailyBudgetRaw).toBe("5000000");
+
+    currentNow = windowStart + 86_401n;
     const afterReset = await client.getVaultStatus();
     expect(afterReset.windowResetPending).toBe(true);
     expect(afterReset.effectiveSpentInWindowRaw).toBe("0");
@@ -1196,5 +1202,95 @@ describe("Znr402Client & M2 SDK Security Hardening", () => {
       rpcSrv.closeAllConnections?.();
       await new Promise<void>((r) => rpcSrv.close(() => r()));
     }
+  });
+
+  it("blocks 2x dailyCap boundary-burst when near-cap payments occur right before 24h of first payment and clock advances past first 24h (6009)", async () => {
+    const t0 = 1_700_000_000n;
+    currentNow = t0;
+    const derived = adapter.seedVault({
+      owner: owner.publicKey,
+      agentSigner: agent.publicKey,
+      tokenMint: mint,
+      vaultName: "boundary-burst-6009",
+      maxPerTx: 5_000_000n,
+      dailyCap: 12_000_000n,
+      spentInWindow: 0n,
+      windowStartTs: t0 - 10n,
+      isFrozen: false,
+      whitelist: [merchant.publicKey],
+      balance: 100_000_000n,
+    });
+    const merchantAta = getAssociatedTokenAddressSync(
+      mint,
+      merchant.publicKey,
+      true,
+      TOKEN_PROGRAM_ID,
+    );
+    adapter.seedTokenAccount({
+      address: merchantAta,
+      owner: merchant.publicKey,
+      mint,
+    });
+
+    const client = new Znr402Client({
+      vaultPolicy: derived.vaultPolicy,
+      agentKeypair: agent,
+      programAdapter: adapter,
+      nowFn: () => currentNow,
+      allowPrivateHosts: true,
+      fetchImpl: async (input, init) => {
+        const u = new URL(typeof input === "string" ? input : input.toString());
+        const xPay = new Headers(init?.headers).get("X-PAYMENT");
+        if (xPay) {
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        return new Response(
+          JSON.stringify({
+            amount: u.searchParams.get("amt") ?? "1000000",
+            recipient: merchant.publicKey.toBase58(),
+            mint: mint.toBase58(),
+            invoiceHash: u.searchParams.get("inv") ?? "inv-default",
+            resourceUri: u.pathname,
+          }),
+          { status: 402, headers: { "content-type": "application/json" } },
+        );
+      },
+    });
+
+    // 1. Initial 2.00 dUSDC payment at t0 (dailyCap = 12.00 dUSDC, maxPerTx = 5.00 dUSDC)
+    const r1 = await client.fetchWithZnr402(
+      "http://127.0.0.1:8080/pay?amt=2000000&inv=burst-inv-1",
+    );
+    expect(r1.outcome).toBe("settled");
+
+    // 2. Spend almost the entire remaining cap (5.00 + 4.50 -> 11.50 / 12.00 dUSDC) right before t0 + 86_400s
+    currentNow = t0 + 86_390n;
+    const r2 = await client.fetchWithZnr402(
+      "http://127.0.0.1:8080/pay?amt=5000000&inv=burst-inv-2",
+    );
+    expect(r2.outcome).toBe("settled");
+
+    currentNow = t0 + 86_395n;
+    const r3 = await client.fetchWithZnr402(
+      "http://127.0.0.1:8080/pay?amt=4500000&inv=burst-inv-3",
+    );
+    expect(r3.outcome).toBe("settled");
+
+    // 3. Advance clock a few seconds past 24h of the first payment (t0 + 86_405s)
+    currentNow = t0 + 86_405n;
+    const status = await client.getVaultStatus();
+    expect(status.windowResetPending).toBe(false);
+    expect(status.remainingDailyBudgetRaw).toBe("500000");
+
+    // Next 1.00 dUSDC payment fails with ExceedsDailyCap (6009) both locally and on-chain
+    const blockedRedTeam = await client.fetchWithZnr402(
+      "http://127.0.0.1:8080/pay?amt=1000000&inv=burst-inv-4",
+      undefined,
+      { redTeam: true },
+    );
+    expect(blockedRedTeam.outcome).toBe("red_team_blocked");
+    expect(blockedRedTeam.redTeamRejection?.errorNumber).toBe(6009);
+    expect(blockedRedTeam.redTeamRejection?.errorCode).toBe("ExceedsDailyCap");
+    expect((await client.getVaultStatus()).spentInWindowRaw).toBe("11500000");
   });
 });

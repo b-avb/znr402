@@ -669,4 +669,91 @@ describe("Suite 07: Tier 3 Cross-Feature Pairwise Matrix (T3-01..T3-12)", () => 
     assert.equal(harness.accountExists(expectedAta), true);
     assert.equal(harness.getTokenBalanceRaw(expectedAta), ONE_USDC);
   });
+
+  it("T3-13: near-cap spend just before 24h of first payment + advancing clock past first 24h fails next payment with 6009", async () => {
+    const sdk = await loadAegisSdk();
+    const owner = deterministicKeypair("t3-13-owner").publicKey;
+    const agent = deterministicKeypair("t3-13-agent");
+    const merchant = deterministicKeypair("t3-13-merchant").publicKey;
+    const mint = deterministicKeypair("t3-13-mint").publicKey;
+
+    let simNow = BASE_UNIX_TS;
+    harness.setUnixTimestamp(simNow);
+    const seeded = harness.seedVault({
+      owner,
+      agentSigner: agent,
+      mint,
+      vaultName: "t3-13",
+      maxPerTx: 5n * ONE_USDC,
+      dailyCap: 12n * ONE_USDC,
+      initialBalance: 100n * ONE_USDC,
+      whitelist: [merchant],
+      spentInWindow: 0n,
+      windowStartTs: BASE_UNIX_TS - 50n,
+    });
+    harness.seedAta(merchant, mint, 0n);
+
+    const client = new sdk.Aegis402Client({
+      rpcUrl,
+      vaultPolicy: seeded.vaultPolicy.toBase58(),
+      agentKeypair: agent,
+      nowFn: () => simNow,
+    });
+
+    // 1. First payment at t0 (2 dUSDC)
+    merchantServer.setRoute("/api/x402/t3-13-1", {
+      mode: "json-402",
+      amount: (2n * ONE_USDC).toString(),
+      recipient: merchant.toBase58(),
+      mint: mint.toBase58(),
+      invoiceHash: sha256Hex("inv-t3-13-1"),
+    });
+    const r1 = await client.fetchWithAegis402(merchantServer.urlFor("/api/x402/t3-13-1"));
+    assert.equal(r1.outcome, "settled");
+
+    // 2. Spend almost all remaining cap (5 + 4.5 = 9.5 -> 11.5 / 12.0 dUSDC) right before 24h of first payment
+    simNow = BASE_UNIX_TS + 86_390n;
+    harness.setUnixTimestamp(simNow);
+    merchantServer.setRoute("/api/x402/t3-13-2", {
+      mode: "json-402",
+      amount: (5n * ONE_USDC).toString(),
+      recipient: merchant.toBase58(),
+      mint: mint.toBase58(),
+      invoiceHash: sha256Hex("inv-t3-13-2"),
+    });
+    const r2 = await client.fetchWithAegis402(merchantServer.urlFor("/api/x402/t3-13-2"));
+    assert.equal(r2.outcome, "settled");
+
+    simNow = BASE_UNIX_TS + 86_395n;
+    harness.setUnixTimestamp(simNow);
+    merchantServer.setRoute("/api/x402/t3-13-3", {
+      mode: "json-402",
+      amount: 4_500_000n.toString(),
+      recipient: merchant.toBase58(),
+      mint: mint.toBase58(),
+      invoiceHash: sha256Hex("inv-t3-13-3"),
+    });
+    const r3 = await client.fetchWithAegis402(merchantServer.urlFor("/api/x402/t3-13-3"));
+    assert.equal(r3.outcome, "settled");
+
+    // 3. Advance clock a few seconds past 24h of the first payment (BASE_UNIX_TS + 86_405n)
+    simNow = BASE_UNIX_TS + 86_405n;
+    harness.setUnixTimestamp(simNow);
+    merchantServer.setRoute("/api/x402/t3-13-4", {
+      mode: "json-402",
+      amount: ONE_USDC.toString(),
+      recipient: merchant.toBase58(),
+      mint: mint.toBase58(),
+      invoiceHash: sha256Hex("inv-t3-13-4"),
+    });
+    const r4 = await client.fetchWithAegis402(
+      merchantServer.urlFor("/api/x402/t3-13-4"),
+      undefined,
+      { redTeam: true },
+    );
+    assert.equal(r4.outcome, "red_team_blocked");
+    assert.equal(r4.redTeamRejection?.errorNumber, 6009);
+    assert.equal(r4.redTeamRejection?.errorCode, "ExceedsDailyCap");
+    assert.equal(harness.getTokenBalanceRaw(seeded.vaultTokenAccount), 88_500_000n);
+  });
 });

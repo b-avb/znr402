@@ -213,7 +213,7 @@ describe("Suite 02: F7 Live Vault Status (Tiers 1 & 2)", () => {
     assert.equal(status.windowResetPending, false);
   });
 
-  it("T2-08: nowSec - windowStartTs === 86400 (exact boundary) triggers window reset", async () => {
+  it("T2-08: nowSec - windowStartTs === 86400 (exact boundary) keeps window active while 86401 triggers reset", async () => {
     const sdk = await loadAegisSdk();
     const owner = deterministicKeypair("t2-08-owner").publicKey;
     const agent = deterministicKeypair("t2-08-agent").publicKey;
@@ -231,15 +231,25 @@ describe("Suite 02: F7 Live Vault Status (Tiers 1 & 2)", () => {
       windowStartTs: BASE_UNIX_TS,
     });
 
-    const client = new sdk.Aegis402Client({
+    const clientAtBoundary = new sdk.Aegis402Client({
       rpcUrl,
       vaultPolicy: seeded.vaultPolicy.toBase58(),
       nowFn: () => BASE_UNIX_TS + 86_400n,
     });
-    const status = await client.getVaultStatus();
-    assert.equal(status.effectiveSpentInWindowRaw, "0");
-    assert.equal(status.remainingDailyBudgetRaw, (12n * ONE_USDC).toString());
-    assert.equal(status.windowResetPending, true);
+    const statusAtBoundary = await clientAtBoundary.getVaultStatus();
+    assert.equal(statusAtBoundary.effectiveSpentInWindowRaw, (10n * ONE_USDC).toString());
+    assert.equal(statusAtBoundary.remainingDailyBudgetRaw, (2n * ONE_USDC).toString());
+    assert.equal(statusAtBoundary.windowResetPending, false);
+
+    const clientAfter = new sdk.Aegis402Client({
+      rpcUrl,
+      vaultPolicy: seeded.vaultPolicy.toBase58(),
+      nowFn: () => BASE_UNIX_TS + 86_401n,
+    });
+    const statusAfter = await clientAfter.getVaultStatus();
+    assert.equal(statusAfter.effectiveSpentInWindowRaw, "0");
+    assert.equal(statusAfter.remainingDailyBudgetRaw, (12n * ONE_USDC).toString());
+    assert.equal(statusAfter.windowResetPending, true);
   });
 
   it("T2-09: u64 values exceeding Number.MAX_SAFE_INTEGER preserve exact decimal precision", async () => {

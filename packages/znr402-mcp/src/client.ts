@@ -349,8 +349,8 @@ export class Znr402Client {
 
     const nowSec = this.nowFn();
     const windowResetPending =
-      nowSec >= policy.windowStartTs &&
-      nowSec - policy.windowStartTs >= SECONDS_PER_DAY;
+      nowSec > policy.windowStartTs &&
+      nowSec - policy.windowStartTs > SECONDS_PER_DAY;
     const effectiveSpentInWindow = windowResetPending
       ? 0n
       : policy.spentInWindow;
@@ -360,7 +360,7 @@ export class Znr402Client {
         : 0n;
 
     const windowResetEpochMs =
-      (policy.windowStartTs + SECONDS_PER_DAY) * 1000n;
+      (policy.windowStartTs + SECONDS_PER_DAY + 1n) * 1000n;
     const windowResetsAt =
       windowResetEpochMs >= -MAX_JS_DATE_MS &&
       windowResetEpochMs <= MAX_JS_DATE_MS
@@ -585,8 +585,8 @@ export class Znr402Client {
 
     const nowSec = this.nowFn();
     const windowResetPending =
-      nowSec >= policy.windowStartTs &&
-      nowSec - policy.windowStartTs >= SECONDS_PER_DAY;
+      nowSec > policy.windowStartTs &&
+      nowSec - policy.windowStartTs > SECONDS_PER_DAY;
     const effectiveSpent = windowResetPending ? 0n : policy.spentInWindow;
     const projectedSpent = effectiveSpent + challenge.amount;
 

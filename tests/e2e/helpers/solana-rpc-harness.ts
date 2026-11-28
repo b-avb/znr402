@@ -1748,8 +1748,7 @@ export class SolanaRpcTestHarness {
       }
 
       const now = this.unixTimestamp;
-      if (now >= policy.windowStartTs && now - policy.windowStartTs >= SECONDS_PER_DAY) {
-        policy.windowStartTs = now;
+      if (now > policy.windowStartTs && now - policy.windowStartTs > SECONDS_PER_DAY) {
         policy.spentInWindow = 0n;
       }
 
@@ -1781,6 +1780,7 @@ export class SolanaRpcTestHarness {
 
       // Commit state updates
       policy.spentInWindow = updatedWindowSpend;
+      policy.windowStartTs = now;
       policy.totalSettled += amount;
       policyAcc.data = encodeVaultPolicyData(policy);
 
