@@ -228,15 +228,20 @@ describe("ZNR402 R3-M2 UI, Hook & DX Regressions", () => {
     vi.restoreAllMocks();
   });
 
-  it("P1: ships web/src/app/icon.svg and apple-icon.tsx with ZNR402 Split-Clamp Z mark", () => {
+  it("P1: ships web/src/app/icon.svg, apple-icon.tsx, and OpenGraph routes with ZNR402 Split-Clamp Z mark", () => {
     const iconPath = join(process.cwd(), "src/app/icon.svg");
     const appleIconPath = join(process.cwd(), "src/app/apple-icon.tsx");
+    const ogImagePath = join(process.cwd(), "src/app/opengraph-image.tsx");
+    const twitterImagePath = join(process.cwd(), "src/app/twitter-image.tsx");
     expect(existsSync(iconPath)).toBe(true);
     expect(existsSync(appleIconPath)).toBe(true);
+    expect(existsSync(ogImagePath)).toBe(true);
+    expect(existsSync(twitterImagePath)).toBe(true);
 
     const svg = readFileSync(iconPath, "utf8");
     expect(svg).toContain('viewBox="0 0 32 32"');
-    expect(svg).toContain('fill="#34D399"');
+    expect(svg).toContain('fill="#FAFAFA"');
+    expect(svg).not.toContain("#34D399");
     expect(svg).toContain("M24 13.6L13.4 20.6H24V24H8V20.6L18.6 13.6Z");
   });
 
