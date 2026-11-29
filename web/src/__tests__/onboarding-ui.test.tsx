@@ -212,20 +212,21 @@ describe("ZNR402 Minimal Control Plane & Vault/Faucet Controls", () => {
     expect(screen.getByText("Initialize Vault")).toBeInTheDocument();
     expect(screen.getByText("Mint 100 dUSDC")).toBeInTheDocument();
     expect(screen.getByText("Run Red-Team")).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "Walkthrough video slot · Embedded upon submission publication",
-      ),
-    ).toBeInTheDocument();
+    const walkthroughIframe = screen.getByTitle("ZNR402 Walkthrough Video");
+    expect(walkthroughIframe).toHaveAttribute(
+      "src",
+      "https://www.youtube.com/embed/oYAqKe9_eqw",
+    );
     expect(screen.getByText(/No monthly bill/i)).toBeInTheDocument();
     expect(container.textContent).not.toContain("0.0002");
     expect(container.textContent).toContain('"command": "npx"');
     expect(container.textContent).toContain('"@znr402/mcp"');
 
-    // Verify all 3 Explorer proof links match README.md top links
+    // Verify all 3 Explorer proof links + YouTube link match README.md top links
     const links = Array.from(container.querySelectorAll("a")).map((a) =>
       a.getAttribute("href"),
     );
+    expect(links).toContain("https://youtu.be/oYAqKe9_eqw");
     expect(links).toContain(
       "https://explorer.solana.com/tx/2NTrVYFYuYCH7mcNmKXj9s759kPXEo4p7ihSmXT5GgcLWGR6xWMjSuRHuKxo4FbRDZBoZX6b5xzM1VeFQKz3cLUA?cluster=devnet",
     );

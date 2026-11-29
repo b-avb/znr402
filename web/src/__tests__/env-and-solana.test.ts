@@ -24,6 +24,9 @@ describe("Public environment security & validation (env.ts)", () => {
     expect(cfg.aegisProgramIdBase58).toBe(AEGIS402_PROGRAM_ID.toBase58());
     expect(cfg.znrProgramIdBase58).toBe(AEGIS402_PROGRAM_ID.toBase58());
     expect(cfg.isPollarApiKeyConfigured).toBe(false);
+    expect(cfg.demoVideoEmbedUrl).toBe(
+      "https://www.youtube.com/embed/oYAqKe9_eqw",
+    );
     expect(Object.isFrozen(cfg)).toBe(true);
   });
 

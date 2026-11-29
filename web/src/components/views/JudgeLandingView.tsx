@@ -519,12 +519,33 @@ export function JudgeLandingView({
 
       {/* Bottom Submission Walkthrough Video Slot */}
       <section className="pt-8" aria-labelledby="judge-video-heading">
-        <h2
-          id="judge-video-heading"
-          className="text-[12px] font-medium uppercase tracking-[0.06em] text-zinc-500"
-        >
-          {jl.videoSectionTitle}
-        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2
+            id="judge-video-heading"
+            className="text-[12px] font-medium uppercase tracking-[0.06em] text-zinc-500"
+          >
+            {jl.videoSectionTitle}
+          </h2>
+          {videoEmbedUrl ? (
+            <a
+              href={
+                videoEmbedUrl.startsWith("https://www.youtube.com/embed/")
+                  ? `https://youtu.be/${videoEmbedUrl.slice("https://www.youtube.com/embed/".length)}`
+                  : videoEmbedUrl
+              }
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 font-mono text-[11.5px] text-zinc-400 transition-colors hover:text-zinc-100"
+            >
+              <span>
+                {videoEmbedUrl.startsWith("https://www.youtube.com/embed/")
+                  ? `youtu.be/${videoEmbedUrl.slice("https://www.youtube.com/embed/".length)}`
+                  : "YouTube"}
+              </span>
+              <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </a>
+          ) : null}
+        </div>
 
         {videoEmbedUrl ? (
           <div className="mt-3 aspect-video w-full overflow-hidden border-y border-white/[0.06] bg-[#08080A]">

@@ -4,6 +4,8 @@ import { z } from "zod";
 
 const DEFAULT_SOLANA_DEVNET_RPC = "https://api.devnet.solana.com";
 const SANDBOX_POLLAR_API_KEY = "pk_sandbox_znr402_local_dev";
+export const DEFAULT_DEMO_VIDEO_EMBED_URL =
+  "https://www.youtube.com/embed/oYAqKe9_eqw";
 export const DEFAULT_DEVNET_DUSDC_MINT =
   "2FeMKya1ntr2SSYr3ZwcJesmCfsmNkr1GW4XVgF8RJnd";
 export const DEFAULT_DEMO_MERCHANT_ADDRESS =
@@ -142,11 +144,14 @@ export function resolvePublicAppConfig(
 
   const rawVideoCandidate =
     rawEnv.NEXT_PUBLIC_DEMO_VIDEO_EMBED_URL?.trim() ?? "";
-  const parsedVideo =
+  const effectiveVideoCandidate =
     rawVideoCandidate.length > 0
-      ? optionalHttpsEmbedUrlSchema.safeParse(rawVideoCandidate)
-      : null;
-  const demoVideoEmbedUrl = parsedVideo?.success
+      ? rawVideoCandidate
+      : DEFAULT_DEMO_VIDEO_EMBED_URL;
+  const parsedVideo = optionalHttpsEmbedUrlSchema.safeParse(
+    effectiveVideoCandidate,
+  );
+  const demoVideoEmbedUrl = parsedVideo.success
     ? normalizeHttpsVideoEmbedUrl(parsedVideo.data)
     : null;
 

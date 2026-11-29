@@ -2,7 +2,7 @@
 
 **ZNR402 is an on-chain surge-clamping Rust firewall and MCP adapter that stops prompt-injection wallet drains for `x402` AI agents on Solana.**
 
-- **Demo Video:** *Pending publication at final submission*
+- **Demo Video:** [`https://youtu.be/oYAqKe9_eqw`](https://youtu.be/oYAqKe9_eqw)
 - **Live Demo:** [`https://znr402.vercel.app`](https://znr402.vercel.app)
 - **Solana Devnet Program ID:** [`3LPrRgo2DqCa7BC3aBBn37QRMHURofcpY2svJ2H5LUWB`](https://explorer.solana.com/address/3LPrRgo2DqCa7BC3aBBn37QRMHURofcpY2svJ2H5LUWB?cluster=devnet)
 - **Live On-Chain Proof Transactions (Solana Devnet Explorer):**
