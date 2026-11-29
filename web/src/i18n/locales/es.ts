@@ -377,10 +377,10 @@ export const esMessages: Messages = {
       },
     },
     soc: {
-      title: "Telemetría de Auditoría SOC",
+      title: "Registro de Auditoría",
       supabaseStore: "Almacén Supabase",
-      serverAuditLog: "Registro SOC en Servidor",
-      exportSoc2Btn: "Exportar JSON SOC2",
+      serverAuditLog: "Registro en Servidor",
+      exportAuditBtn: "Exportar registro JSON",
       viewTxAria: "Ver transacción del incidente en Solana Explorer",
       summaries: {
         consensusRejected: (riskScore, amountFormatted, errorCode) =>
@@ -416,8 +416,8 @@ export const esMessages: Messages = {
     savePolicy: "Guardar Política",
     maxPerTxLabel: "Gasto Máximo por Transacción",
     maxPerTxMeta: "Tope en dUSDC por liquidación HTTP 402",
-    dailyCapLabel: "Límite Móvil de 24 Horas",
-    dailyCapMeta: "Se reinicia automáticamente según el reloj on-chain de Solana",
+    dailyCapLabel: "Tope de Gasto de 24 Horas",
+    dailyCapMeta: "Se reinicia tras >24h sin pagos (reloj on-chain de Solana)",
     agentSignerLabel: "Firmante de Agente Autorizado",
     agentSignerMeta: "Par de claves de sesión o servidor MCP",
     useBrowserSessionKey: "Usar clave de sesión del navegador",

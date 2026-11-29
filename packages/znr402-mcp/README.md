@@ -12,7 +12,7 @@ Standard `x402` and Solana agent toolkits expect an `Ed25519` private key holdin
 
 `@znr402/mcp` bridges `HTTP 402` challenges and MCP-compatible agents (Claude Desktop, Cursor, custom Node/TypeScript runtimes) directly to ZNR402's on-chain instructions:
 
-1. **`get_vault_status`** — Reads live `VaultPolicy` limits, `dUSDC` vault balance, rolling 24-hour remaining budget (`Clock`), inline + `WhitelistEntry` PDA merchant allowlist, freeze state, and off-curve status (`isOnCurve == false`).
+1. **`get_vault_status`** — Reads live `VaultPolicy` limits, `dUSDC` vault balance, remaining 24-hour budget (resets after `> 24h` without payments via `Clock`), inline + `WhitelistEntry` PDA merchant allowlist, freeze state, and off-curve status (`isOnCurve == false`).
 2. **`pay_x402_url`** — Validates the target HTTP(S) URL against SSRF, requests an `HTTP 402` protected resource (`redirect: "error"`, bounded streaming body reads, configurable timeout), parses the cryptographic `invoiceHash` challenge, executes `execute_x402_payment` via the bounded `agent_signer` session key, writes an immutable `PaymentReceipt` PDA on Solana, and retries the HTTP request with a base64 `X-PAYMENT` proof header. Supports automatic `QuarantineRequest` fallback (`autoQuarantine: true`) and validator-rejection auditing (`redTeam: true`).
 3. **`request_quarantine_approval`** — Parks an out-of-policy or unwhitelisted transfer inside an on-chain `QuarantineRequest` PDA (`0` tokens moved) for isolated human `owner` review.
 

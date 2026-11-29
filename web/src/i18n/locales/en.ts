@@ -329,7 +329,7 @@ export interface Messages {
       readonly title: string;
       readonly supabaseStore: string;
       readonly serverAuditLog: string;
-      readonly exportSoc2Btn: string;
+      readonly exportAuditBtn: string;
       readonly viewTxAria: string;
       readonly summaries: {
         readonly consensusRejected: (
@@ -818,10 +818,10 @@ export const enMessages: Messages = {
       },
     },
     soc: {
-      title: "SOC Audit Telemetry",
+      title: "Incident Audit Log",
       supabaseStore: "Supabase Store",
       serverAuditLog: "Server Audit Log",
-      exportSoc2Btn: "Export SOC2 JSON",
+      exportAuditBtn: "Export Audit Log JSON",
       viewTxAria: "View incident transaction on Solana Explorer",
       summaries: {
         consensusRejected: (riskScore, amountFormatted, errorCode) =>
@@ -857,8 +857,8 @@ export const enMessages: Messages = {
     savePolicy: "Save Policy",
     maxPerTxLabel: "Max Spend per Transaction",
     maxPerTxMeta: "dUSDC ceiling per HTTP 402 settlement",
-    dailyCapLabel: "24-Hour Rolling Cap",
-    dailyCapMeta: "Resets automatically via on-chain Solana Clock",
+    dailyCapLabel: "24-Hour Spending Cap",
+    dailyCapMeta: "Resets after >24h with zero payments (Solana Clock)",
     agentSignerLabel: "Authorized Agent Signer",
     agentSignerMeta: "Session or MCP keypair",
     useBrowserSessionKey: "Use browser session key",

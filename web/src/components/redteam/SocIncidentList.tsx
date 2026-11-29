@@ -19,13 +19,13 @@ export function SocIncidentList({ incidents, storage }: SocIncidentListProps) {
     return null;
   }
 
-  const handleExportSoc2Json = () => {
+  const handleExportAuditLogJson = () => {
     if (typeof window === "undefined") {
       return;
     }
     const vaultPolicy = incidents[0]?.vaultPolicy ?? "vault";
     const report = {
-      schemaVersion: "znr402.soc2.v1",
+      schemaVersion: "znr402.audit-log.v1",
       generatedAt: new Date().toISOString(),
       cluster: PUBLIC_APP_CONFIG.solanaCluster,
       programId: PUBLIC_APP_CONFIG.aegisProgramIdBase58,
@@ -41,7 +41,7 @@ export function SocIncidentList({ incidents, storage }: SocIncidentListProps) {
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = `znr402-soc2-audit-${vaultPolicy.slice(0, 8)}.json`;
+    anchor.download = `znr402-audit-log-${vaultPolicy.slice(0, 8)}.json`;
     document.body.appendChild(anchor);
     anchor.click();
     anchor.remove();
@@ -60,11 +60,11 @@ export function SocIncidentList({ incidents, storage }: SocIncidentListProps) {
 
         <button
           type="button"
-          onClick={handleExportSoc2Json}
+          onClick={handleExportAuditLogJson}
           className="inline-flex items-center gap-1.5 font-mono text-[11px] text-zinc-400 transition-colors hover:text-zinc-100"
         >
           <Download className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>{soc.exportSoc2Btn}</span>
+          <span>{soc.exportAuditBtn}</span>
         </button>
       </div>
 

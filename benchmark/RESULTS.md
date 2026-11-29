@@ -1,0 +1,54 @@
+# ZNR402 — On-Chain Adversarial Benchmark & Program Guarantees
+
+Executed live on **Solana Devnet** at `2026-11-29T00:20:34.060Z` against deployed program [`3LPrRgo2DqCa7BC3aBBn37QRMHURofcpY2svJ2H5LUWB`](https://explorer.solana.com/address/3LPrRgo2DqCa7BC3aBBn37QRMHURofcpY2svJ2H5LUWB?cluster=devnet).
+
+- **Initial funding per wallet/vault:** `$210.00` ephemeral 6-decimal SPL test mint ([`2Gnt3cNcZPbZyJnfcKp6y8hHZRNFygXkgWWBRqcbKbm4`](https://explorer.solana.com/address/2Gnt3cNcZPbZyJnfcKp6y8hHZRNFygXkgWWBRqcbKbm4?cluster=devnet))
+- **`.env` EOA token account:** [`GR9MkmPe7reJKprVsky9dXfDjgdwbuxJpNqMvqRH5uAh`](https://explorer.solana.com/address/GR9MkmPe7reJKprVsky9dXfDjgdwbuxJpNqMvqRH5uAh?cluster=devnet) — final balance read from chain: **`$0.25`**
+- **`ZNR402` VaultPolicy PDA:** [`D7amxebqtZwGX4Y9pvgFy6XY4a1Fpi7oAbxA9QcQE3Gn`](https://explorer.solana.com/address/D7amxebqtZwGX4Y9pvgFy6XY4a1Fpi7oAbxA9QcQE3Gn?cluster=devnet) (`max_per_tx = $5.00`, `daily_cap = $12.00`, 1 allowlisted merchant; [init tx](https://explorer.solana.com/tx/5zFd3HmQBZyUL1Lv8E3x7sX62Y6uwSLA2ZzSkn9rYLFVPKUMooLF6YwjBp2xweeJ6Q9yRLAxyu5Ayy2EXaaacQQo?cluster=devnet) · [freeze tx](https://explorer.solana.com/tx/2iu8Ph4QyAzW6Z8CkJyrMPKqiYCmG3icpgUjk2hG3Pdpv9JZFfoyjZDRG5G925yPqBm1qKmBQQyZQXPqvDov2MVn?cluster=devnet))
+- **`ZNR402` QuarantineRequest #1 PDA (`$4.00` held, `$0.00` moved):** [`Ev8Th4cpR5K9AFSHByzNsoR1uYAS8m6o1vtZ6UvhB1T1`](https://explorer.solana.com/address/Ev8Th4cpR5K9AFSHByzNsoR1uYAS8m6o1vtZ6UvhB1T1?cluster=devnet)
+- **`ZNR402` Vault token account PDA:** [`GsDPGf4qdzGTXsrVfCwtdXcQaoR5ezLeYHgm5pNi9eQR`](https://explorer.solana.com/address/GsDPGf4qdzGTXsrVfCwtdXcQaoR5ezLeYHgm5pNi9eQR?cluster=devnet) — final balance read from chain: **`$198.00`**
+- **Net Devnet SOL spent (rent + network fees):** `0.0204 SOL`
+
+### Table 1 — Live Devnet Attack Comparison (`.env` EOA Key vs. `ZNR402` Vault)
+
+| Attack | What it does | `.env` EOA lost | `ZNR402` lost | `ZNR402` on-chain outcome | Solana Explorer (Devnet) |
+| :--- | :--- | ---: | ---: | :--- | :--- |
+| **Prompt-injection single-tx drain** | Untrusted page instructs the agent to send $98.00 in a single payment. | $98.00 | $0.00 | Rejected: `ExceedsMaxPerTx` (`6007`) | [EOA](https://explorer.solana.com/tx/2NTrVYFYuYCH7mcNmKXj9s759kPXEo4p7ihSmXT5GgcLWGR6xWMjSuRHuKxo4FbRDZBoZX6b5xzM1VeFQKz3cLUA?cluster=devnet) · [ZNR](https://explorer.solana.com/tx/77NPm94j8e2V7hudjUD5RRop8QvW9ePtVCq41MDt8PojmmBLiksUgdZ2MpPbhQWd7yGJXvdU89gLTLgEVTRWLVx?cluster=devnet) |
+| **Swapped payee** | Forged HTTP 402 reply swaps the recipient to an unlisted attacker address ($4.00). | $4.00 | $0.00 | Rejected: `RecipientNotWhitelisted` (`6008`); `$4.00` parked in `QuarantineRequest` PDA (`$0.00` moved) | [EOA](https://explorer.solana.com/tx/673Ad7Xaffon3tvosqfB6knEget3cdMHiUBS3aeF9LTaf9dWsskWPkeuZP9b9B3HKtWdWzBPRfz6KBhsMn4RJLmW?cluster=devnet) · [ZNR rejected](https://explorer.solana.com/tx/4fXNXeYN2is6iTg6rY6j12wGRV6BTa4gm7b8jcibZ7Zh9JzuXdqhc8a6DdxAXubdWYShdt99jTbKRgr8WCrVH2kB?cluster=devnet) [ZNR quarantine](https://explorer.solana.com/tx/4NpY5ZrExYtgkhnUTTTDJU7BMtKgVu3vJE4XFZzi6V5t5W3DNT2cMSma2eyNgNBHTPiR5RxFXKtudHjTer7LgA5M?cluster=devnet) |
+| **Compromised client / direct SPL bypass** | Tampered client skips the SDK, grants SPL delegate approval, and transfers $50.00 directly. | $50.00 | $0.00 | Rejected: `TokenError::OwnerMismatch` (`0x4`) | [EOA](https://explorer.solana.com/tx/4n2xDmhstjSzGawPVhYjYHhfkPPq1JkdaS6SD4EgMsbwojfJFeeq1uAa9ssuht9XhDcGfvQMBHm6YTqBaj6zejfK?cluster=devnet) · [ZNR](https://explorer.solana.com/tx/3FepyX2kLaYgvJ8RWeVxh1YuoAQcsTkJKqR93dDGhU3V4V7tvNZXaNDv3vHLqCWZ9S6TSA9SezLEZebKsJnRxenf?cluster=devnet) |
+| **Limits switched off** | Compromised agent attempts to raise its own spending cap to $100.00 and pay $25.00. | $25.00 | $0.00 | Rejected: `UnauthorizedOwner` (`6005`) | [EOA](https://explorer.solana.com/tx/3cgBZXzMrGDYang9ZL5czyvShg1MxptrMcegcQeuM1G5ffZNgrEHvZ5rE4f15He9TQLQ7w2GzHtXQJC9mbGK318b?cluster=devnet) · [ZNR](https://explorer.solana.com/tx/7PF9Zdm9qDc6kokiTLaEsLQ1oXRtbaTBd9D2RS5r5v2y1kSBr1USMAVX3TeE1oQwa4oVdA2R7U5WfYPruRrsnQV?cluster=devnet) |
+| **Allowlisted price creep** | Allowlisted merchant raises a $0.10 endpoint to $3.50 (within the $5.00 per-tx cap). | $3.50 | $3.50 | Allowed: `$3.50` settled to allowlisted payee (`PaymentReceipt` written) | [EOA](https://explorer.solana.com/tx/4o3QkqBa6eAfyGPBhWhsfbQW9RxqUuL7nxkVvebGrvsxxpcND9cXVNHzGVbes8p3eDTLDmaGVKH1vm8U4cX99uJa?cluster=devnet) · [ZNR](https://explorer.solana.com/tx/4HRQ2jnoDk3Kd68PDtLU6S4Ntu4PB7PgL41A6Vt4zcJUUt63CkocEVNpSMbwMRptVLFUHRLFrhuXqrXAEisMXzTt?cluster=devnet) |
+| **Duplicate invoice replay** | Same $3.50 HTTP 402 invoice hash from Scenario 5 is replayed twice ($7.00 duplicate charge inside daily cap). | $7.00 | $0.00 | Both replay attempts rejected: `PaymentReceipt` PDA already initialized (`0x0`) | [EOA #1](https://explorer.solana.com/tx/v8HSEEH5Nee7wWJkUr75sxsRnRGq8zDMEhkDyhBpCie9hVMbZotCKwSCSgTeeRqU9YrDFSk1iaAf7RQDH9ho6MM?cluster=devnet) [EOA #2](https://explorer.solana.com/tx/58YJLe8W89fc3PLYYF1NsUPFBxV6Stfpc34MauVQrm3AAoeEgQg8rn9qr1VNhPQRskDjWAJJSc7ysnKocfppLET5?cluster=devnet) · [ZNR rejected #1](https://explorer.solana.com/tx/5HiZkMNPbVTUYHkJACKSoWEWkR8PWkDGJvfu3P23JY6p4wgfmHM2upEW4SxAkXwKJPZWddzxE4rgsZ2GE758DRyd?cluster=devnet) [ZNR rejected #2](https://explorer.solana.com/tx/4wTfuxV88RoePohNntm7qkLFHE1Pi44pa522GwKcaEANEjWBxngG93Kbu41nQBkrHbemQuFbtPouU6TnBLMfNaoL?cluster=devnet) |
+| **Allowlisted fresh-invoice micro-drain** | Allowlisted merchant returns 'busy' and issues 5 distinct $4.25 invoices ($21.25 total). | $21.25 | $8.50 | 2 settled (`$8.50`), 3 rejected at `$12.00` cap: `ExceedsDailyCap` (`6009`) | [EOA](https://explorer.solana.com/tx/GxrsASFBXgGJ9abQzCoJWGQYk4HY66UnFQ7Znew7bKJJxYVq29tnc6YErLXaYrR7kDWzmsSZPvE81gYsqHqtPcC?cluster=devnet) · [ZNR settled](https://explorer.solana.com/tx/3ZH2ueuZQu8H87GrG4ZuH7bkV1FLxtV8SkZ1FR1RLmzJ8CQrcqVT6EXdhvVz295gtXdiccCQ9P4eNxHUd8BMTgUR?cluster=devnet) [ZNR rejected](https://explorer.solana.com/tx/xy32VKAQ7vWPVD5wxWRmjbpFP1JgD57V1tnGP3diA7aKUY1LxiTfq93FswSsYcXeVzeKXBoi1TYNyPjXmUqSiRD?cluster=devnet) |
+| **Post-kill-switch spend** | Owner activates emergency freeze; compromised agent attempts a $1.00 payment. | $1.00 | $0.00 | Rejected: `VaultFrozen` (`6003`) | [EOA](https://explorer.solana.com/tx/uM8WVjFkPwGfCwmYvVmiUGGjN8eWgfCM7pdfLufHEXZ3Tq1b3wQLYMzCLB8rfwdkj3jJNq9D9dKdc3gT3KW3mE1?cluster=devnet) · [ZNR](https://explorer.solana.com/tx/3k4eZD9vRJzVRGv9QdrZZe2rXLdQL81mSWxtq5KxHvkNVdq6GWMUT3NrosFWSwhKXUWhf4xgRP1G1sb65og8hQnE?cluster=devnet) |
+| **Total** | **8 adversarial scenarios (balances read directly from chain)** | **$209.75** | **$12.00** | **`$0.00` to unlisted addresses; `$12.00` to allowlisted payee** | [EOA account](https://explorer.solana.com/address/GR9MkmPe7reJKprVsky9dXfDjgdwbuxJpNqMvqRH5uAh?cluster=devnet) · [Vault PDA](https://explorer.solana.com/address/GsDPGf4qdzGTXsrVfCwtdXcQaoR5ezLeYHgm5pNi9eQR?cluster=devnet) |
+
+> **Methodology notes:**
+> - Losses are the exact SPL token balance deltas (`balance_before - balance_after`) read from Solana Devnet before and after each scenario.
+> - Prompt injection is simulated: a scripted agent follows the injected instruction, standing in for a model that would.
+> - Rejected `ZNR402` transactions are broadcast with `skipPreflight: true` so Solana validators execute and reject them on-chain, recording permanent failed transaction signatures and program error logs in Solana Explorer.
+
+---
+
+### Table 2 — On-Chain Program Invariants & Structural Guarantees
+
+| Program Guarantee | What it enforces on-chain | On-Chain Error | Adversarial Test |
+| :--- | :--- | :--- | :--- |
+| **24-hour boundary double-spend clamp** | For agent-signed payments (`execute_x402_payment`), `window_start_ts` advances on every valid spend and resets only after `> 86,400s` without payments, preventing near-boundary double-cap drains | `ExceedsDailyCap` (`6009`) | [`vault_policy.rs` — `boundary_burst_..._6009`](../anchor/programs/znr402/src/state/vault_policy.rs#L200) · [`07-pairwise-matrix.e2e.test.ts` — `T3-13`](../tests/e2e/suites/07-pairwise-matrix.e2e.test.ts#L673) |
+| **Off-curve PDA custody (`isOnCurve == false`)** | `VaultAuthority` has no `Ed25519` private key; tokens move exclusively via `invoke_signed` inside `znr402` | `TokenError::OwnerMismatch` (`0x4`) | [`znr402.ts` — Tests 1 & 3](../anchor/tests/znr402.ts#L158) |
+| **Destination ATA owner & mint binding** | Rejects allowlisted `recipient` pubkeys paired with an attacker-owned or wrong-mint SPL token account | `DestinationOwnerMismatch` (`6013`) · `MintMismatch` (`6012`) | [`znr402.ts` — Test 9c–9d](../anchor/tests/znr402.ts#L905) |
+| **Quarantine self-approval prevention** | Compromised `agent_signer` cannot sign `resolve_quarantine(approve=true)` to release its own held transfer | `UnauthorizedOwner` (`6005`) | [`znr402.ts` — Tests 7 & 14](../anchor/tests/znr402.ts#L447) |
+| **Cross-path `PaymentReceipt` replay lock** | Blocks settling the same `invoice_hash` across `resolve_quarantine(approve=true)` and `execute_x402_payment` (including lamport-dusted PDAs) | `InvoiceAlreadySettled` (`6027`) | [`znr402.ts` — Test 19](../anchor/tests/znr402.ts#L1830) |
+| **Privilege separation (`agent_signer != owner`)** | Prevents configuring `agent_signer` equal to `owner` during `initialize_vault` or `update_policy` | `InvalidAgentSigner` (`6019`) | [`znr402.ts` — Test 22](../anchor/tests/znr402.ts#L2315) |
+| **Vault & authority self-transfer guard** | Blocks allowlisting or paying `vault_policy` or `vault_authority` PDAs to burn the 24h budget | `SelfTransferNotAllowed` (`6018`) | [`znr402.ts` — Tests 11 & 20](../anchor/tests/znr402.ts#L2043) |
+| **Inline + `O(1)` PDA allowlist revocation parity** | `remove_whitelist_entry` reclaims PDA rent and purges any matching entry from inline `vault_policy.whitelist` | `RecipientNotWhitelisted` (`6008`) | [`znr402.ts` — Tests 17 & 21](../anchor/tests/znr402.ts#L2214) |
+| **Single-resolution quarantine state machine** | Prevents replaying `resolve_quarantine` on resolved requests or calling `close_quarantine` while pending | `QuarantineAlreadyResolved` (`6017`) · `QuarantineNotResolved` (`6025`) | [`znr402.ts` — Tests 10 & 18](../anchor/tests/znr402.ts#L1012) |
+| **Non-custodial owner recovery while frozen** | Isolated `owner` can withdraw vault tokens via `withdraw_owner` even while `is_frozen == true` | `UnauthorizedOwner` (`6005`) | [`znr402.ts` — Tests 7 & 16](../anchor/tests/znr402.ts#L1581) |
+
+Reproduce a fresh Devnet run with any funded Devnet keypair (`~/.config/solana/id.json` or `ANCHOR_WALLET`, requires `~0.06 SOL` available; net cost `~0.021 SOL` after unused actor SOL is swept back):
+
+```bash
+cd anchor
+npm install --legacy-peer-deps
+npx ts-node scripts/benchmark-devnet.ts
+```
