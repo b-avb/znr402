@@ -2,6 +2,7 @@
 
 import {
   ArrowUpRight,
+  BookOpen,
   KeyRound,
   Layers,
   LogOut,
@@ -23,7 +24,8 @@ export type WorkspaceSection =
   | "redteam"
   | "policy"
   | "addresses"
-  | "security";
+  | "security"
+  | "briefing";
 
 interface AppSidebarProps {
   readonly activeSection: WorkspaceSection;
@@ -36,6 +38,7 @@ const NAV_ICONS: ReadonlyArray<{
   readonly id: WorkspaceSection;
   readonly icon: typeof Layers;
 }> = [
+  { id: "briefing", icon: BookOpen },
   { id: "overview", icon: Layers },
   { id: "payments", icon: Zap },
   { id: "redteam", icon: ShieldAlert },

@@ -1,7 +1,7 @@
 "use client";
 
 import { Menu } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AppSidebar,
   type WorkspaceSection,
@@ -9,7 +9,9 @@ import {
 import { VoiceAlertToast } from "@/components/redteam/VoiceAlertToast";
 import { Button } from "@/components/ui/Button";
 import { LanguageSwitcher } from "@/components/ui/LanguageSwitcher";
+import { JudgeQuickstartDock } from "@/components/vault/JudgeQuickstartDock";
 import { AddressesView } from "@/components/views/AddressesView";
+import { JudgeLandingView } from "@/components/views/JudgeLandingView";
 import { OverviewView } from "@/components/views/OverviewView";
 import { PaymentsView } from "@/components/views/PaymentsView";
 import { PolicyView } from "@/components/views/PolicyView";
@@ -23,18 +25,30 @@ import { shortenAddress } from "@/lib/format";
 import { requestGlobalVoiceKillSwitch } from "@/lib/voice-playback-monitor";
 
 export function ControlPlaneShell() {
-  const [activeSection, setActiveSection] =
-    useState<WorkspaceSection>("overview");
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-
   const {
     connected,
+    connecting,
     address,
     canSignAnchorTransactions,
+    storageDegraded,
     openConnectModal,
   } = useOwnerWallet();
   const { isVaultInitialized, onChainPolicy } = useVaultControl();
   const { m } = useI18n();
+
+  const isWalletActive = Boolean(connected && address);
+  const [activeSection, setActiveSection] = useState<WorkspaceSection>(() =>
+    isWalletActive ? "overview" : "briefing",
+  );
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const wasConnectedRef = useRef(isWalletActive);
+
+  useEffect(() => {
+    if (!wasConnectedRef.current && isWalletActive && activeSection === "briefing") {
+      setActiveSection("overview");
+    }
+    wasConnectedRef.current = isWalletActive;
+  }, [isWalletActive, activeSection]);
 
   return (
     <div className="flex min-h-dvh bg-aegis-canvas text-aegis-primary">
@@ -79,7 +93,7 @@ export function ControlPlaneShell() {
               <span className="font-mono text-[11px] text-zinc-400 sm:text-[12px]">
                 {shortenAddress(address, 4)}
               </span>
-            ) : activeSection !== "overview" ? (
+            ) : activeSection !== "overview" && activeSection !== "briefing" ? (
               <Button
                 variant="secondary"
                 size="sm"
@@ -107,11 +121,24 @@ export function ControlPlaneShell() {
             <PolicyView />
           ) : activeSection === "addresses" ? (
             <AddressesView />
+          ) : activeSection === "briefing" ? (
+            <JudgeLandingView
+              connected={Boolean(connected && address)}
+              connecting={connecting}
+              storageDegraded={storageDegraded}
+              onEnterDemo={openConnectModal}
+              onNavigate={setActiveSection}
+            />
           ) : (
             <SecurityView />
           )}
         </main>
       </div>
+
+      <JudgeQuickstartDock
+        activeSection={activeSection}
+        onNavigate={setActiveSection}
+      />
 
       <VoiceAlertToast
         canTriggerKillSwitch={

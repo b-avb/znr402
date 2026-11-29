@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ScalableWhitelistSection } from "@/components/policy/ScalableWhitelistSection";
 import { Button } from "@/components/ui/Button";
 import { TxFeedbackBanner } from "@/components/ui/TxFeedbackBanner";
@@ -20,10 +20,12 @@ export function PolicyView() {
   const {
     connected,
     address,
+    authSource,
     canSignAnchorTransactions,
     vaultPreview,
     vaultNameError,
     openConnectModal,
+    connectSandboxSigner,
   } = useOwnerWallet();
 
   const {
@@ -44,6 +46,7 @@ export function PolicyView() {
   const [agentSignerText, setAgentSignerText] = useState<string>("");
   const [allowlistText, setAllowlistText] = useState<string>("");
   const [validationError, setValidationError] = useState<string | null>(null);
+  const pendingPollarSubmitRef = useRef(false);
 
   useEffect(() => {
     if (onChainPolicy) {
@@ -66,29 +69,7 @@ export function PolicyView() {
     }
   }, [onChainPolicy, sessionAgentAddress, faucetMeta.defaultMerchant]);
 
-  if (!connected) {
-    return (
-      <div className="mx-auto w-full max-w-3xl">
-        <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-zinc-100">
-          {p.title}
-        </h1>
-        <p className="mt-1 text-[13px] text-zinc-400">
-          {p.disconnectedSubtitle}
-        </p>
-
-        <div className="mt-8 flex items-center justify-between gap-4 border-y border-white/[0.06] py-5">
-          <span className="text-[13px] text-zinc-400">
-            {p.disconnectedPrompt}
-          </span>
-          <Button variant="primary" size="sm" onClick={openConnectModal}>
-            {m.common.connectWallet}
-          </Button>
-        </div>
-      </div>
-    );
-  }
-
-  const handleSubmit = async () => {
+  const handleSubmit = useCallback(async () => {
     setValidationError(null);
     const parsed = validatePolicyFormInput(
       {
@@ -115,7 +96,59 @@ export function PolicyView() {
     } else {
       await initializeVault(parsed.draft);
     }
-  };
+  }, [
+    maxPerTxText,
+    dailyCapText,
+    agentSignerText,
+    allowlistText,
+    locale,
+    address,
+    vaultPreview,
+    isVaultInitialized,
+    updateVaultPolicy,
+    initializeVault,
+  ]);
+
+  useEffect(() => {
+    if (
+      pendingPollarSubmitRef.current &&
+      connected &&
+      address &&
+      canSignAnchorTransactions &&
+      actionPending === null
+    ) {
+      pendingPollarSubmitRef.current = false;
+      void handleSubmit();
+    }
+  }, [
+    connected,
+    address,
+    canSignAnchorTransactions,
+    actionPending,
+    handleSubmit,
+  ]);
+
+  if (!connected) {
+    return (
+      <div className="mx-auto w-full max-w-3xl">
+        <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-zinc-100">
+          {p.title}
+        </h1>
+        <p className="mt-1 text-[13px] text-zinc-400">
+          {p.disconnectedSubtitle}
+        </p>
+
+        <div className="mt-8 flex items-center justify-between gap-4 border-y border-white/[0.06] py-5">
+          <span className="text-[13px] text-zinc-400">
+            {p.disconnectedPrompt}
+          </span>
+          <Button variant="primary" size="sm" onClick={openConnectModal}>
+            {m.common.connectWallet}
+          </Button>
+        </div>
+      </div>
+    );
+  }
 
   const isSaving =
     actionPending === "policy" || actionPending === "initialize";
@@ -132,13 +165,18 @@ export function PolicyView() {
           </p>
         </div>
 
-        {canSignAnchorTransactions ? (
+        {canSignAnchorTransactions || authSource === "pollar-embedded" ? (
           <Button
             variant="primary"
             size="sm"
             loading={isSaving}
             disabled={Boolean(vaultNameError) || actionPending !== null}
             onClick={() => {
+              if (!canSignAnchorTransactions && authSource === "pollar-embedded") {
+                pendingPollarSubmitRef.current = true;
+                connectSandboxSigner();
+                return;
+              }
               void handleSubmit();
             }}
           >

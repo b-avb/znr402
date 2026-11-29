@@ -10,6 +10,7 @@ export interface Messages {
     readonly policy: string;
     readonly addresses: string;
     readonly security: string;
+    readonly briefing: string;
   };
   readonly shell: {
     readonly openNavigation: string;
@@ -58,6 +59,72 @@ export interface Messages {
     readonly connecting: string;
     readonly connectOwnerWallet: string;
     readonly providersCaption: string;
+  };
+  readonly judgeLanding: {
+    readonly programLabel: string;
+    readonly eyebrowMeta: string;
+    readonly contrastHeading: string;
+    readonly oneLiner: string;
+    readonly eoaColumnLabel: string;
+    readonly eoaLossValue: string;
+    readonly eoaOutcome: string;
+    readonly znrColumnLabel: string;
+    readonly znrLossValue: string;
+    readonly znrOutcome: string;
+    readonly guaranteesLine: string;
+    readonly enterDemoBtn: string;
+    readonly openVaultBtn: string;
+    readonly sandboxHint: string;
+    readonly stepsTitle: string;
+    readonly step1Title: string;
+    readonly step1Meta: string;
+    readonly step2Title: string;
+    readonly step2Meta: string;
+    readonly step3Title: string;
+    readonly step3Meta: string;
+    readonly proofsSectionTitle: string;
+    readonly proofDrainLabel: string;
+    readonly proofRejectLabel: string;
+    readonly proofQuarantineLabel: string;
+    readonly matrixTitle: string;
+    readonly matrixSubtitle: string;
+    readonly colAttack: string;
+    readonly colEoa: string;
+    readonly colZnr: string;
+    readonly colOutcome: string;
+    readonly matrixRows: {
+      readonly drain98: { readonly label: string; readonly outcome: string };
+      readonly swappedPayee: { readonly label: string; readonly outcome: string };
+      readonly splBypass: { readonly label: string; readonly outcome: string };
+      readonly selfEscalate: { readonly label: string; readonly outcome: string };
+      readonly priceCreep: { readonly label: string; readonly outcome: string };
+      readonly invoiceReplay: { readonly label: string; readonly outcome: string };
+      readonly microBurst: { readonly label: string; readonly outcome: string };
+      readonly killSwitch: { readonly label: string; readonly outcome: string };
+    };
+    readonly matrixTotalLabel: string;
+    readonly matrixTotalOutcome: string;
+    readonly matrixEoaLeft: string;
+    readonly matrixVaultLeft: string;
+    readonly stackTitle: string;
+    readonly stackSolanaTitle: string;
+    readonly stackSolanaMeta: string;
+    readonly stackPollarTitle: string;
+    readonly stackPollarMeta: string;
+    readonly stackRedTeamTitle: string;
+    readonly stackRedTeamMeta: string;
+    readonly mcpTitle: string;
+    readonly mcpMeta: string;
+    readonly copyMcpBtn: string;
+    readonly copiedMcpBtn: string;
+    readonly videoSectionTitle: string;
+    readonly videoSlotReadyLabel: string;
+    readonly videoIframeTitle: string;
+    readonly dockCollapseAria: string;
+    readonly dockExpandAria: string;
+    readonly dockActionRun: string;
+    readonly dockStatusDone: string;
+    readonly dockStatusOpen: string;
   };
   readonly walletModal: {
     readonly title: string;
@@ -467,6 +534,7 @@ export const enMessages: Messages = {
     policy: "Policy",
     addresses: "Addresses",
     security: "Security",
+    briefing: "Judge Brief",
   },
   shell: {
     openNavigation: "Open navigation",
@@ -515,6 +583,109 @@ export const enMessages: Messages = {
     connecting: "Connecting…",
     connectOwnerWallet: "Connect Owner Wallet",
     providersCaption: "Pollar · Phantom · Solflare · Sandbox",
+  },
+  judgeLanding: {
+    programLabel: "Solana Devnet Program",
+    eyebrowMeta: "Slot 527393442 · 272/272 tests",
+    contrastHeading:
+      "Same hijacked agent: 98.00 lost with a .env key, 0.00 with ZNR402.",
+    oneLiner:
+      "ZNR402 is an on-chain surge-clamping Rust firewall and MCP adapter that stops prompt-injection wallet drains for x402 AI agents on Solana.",
+    eoaColumnLabel: "Raw .env EOA Key",
+    eoaLossValue: "-98.00 dUSDC",
+    eoaOutcome: "Drained in one SPL transfer",
+    znrColumnLabel: "ZNR402 Off-Curve PDA Vault",
+    znrLossValue: "0.00 dUSDC",
+    znrOutcome: "Rejected · ExceedsMaxPerTx (6007)",
+    guaranteesLine:
+      "Off-curve PDA custody (isOnCurve: false) · No 24-hour period of agent-signed payments exceeds daily_cap · No monthly bill.",
+    enterDemoBtn: "Enter Live Demo",
+    openVaultBtn: "Open Vault Workspace",
+    sandboxHint:
+      "Fastest path for judges: choose Devnet Sandbox Signer (instant browser keypair, no extension required), or sign in with Pollar.",
+    stepsTitle: "Judge Quickstart",
+    step1Title: "Initialize Vault",
+    step1Meta:
+      "Deploy your off-curve VaultPolicy and VaultAuthority PDAs on Solana Devnet.",
+    step2Title: "Mint 100 dUSDC",
+    step2Meta:
+      "Fund the vault PDA in one click via the Judge Faucet (and optionally settle a legitimate 2.00 dUSDC HTTP 402 invoice in Payments).",
+    step3Title: "Run Red-Team",
+    step3Meta:
+      "Trigger a live prompt-injection attack in Red-Team and test the spoken «Freeze my wallet» Voice Kill-Switch.",
+    proofsSectionTitle: "3 Headline On-Chain Proofs (Solana Devnet Explorer)",
+    proofDrainLabel: ".env Key Drain (98.00 dUSDC lost)",
+    proofRejectLabel: "ZNR402 Rejection · ExceedsMaxPerTx (6007)",
+    proofQuarantineLabel: "ZNR402 4.00 dUSDC Quarantine (0.00 moved)",
+    matrixTitle: "Live Solana Devnet Adversarial Benchmark (8 Scenarios)",
+    matrixSubtitle:
+      "Both sides start with 210.00 on-chain (max_per_tx = 5.00, daily_cap = 12.00, 1 allowlisted merchant). All losses are exact SPL balance deltas read from Solana Devnet.",
+    colAttack: "Attack",
+    colEoa: ".env EOA",
+    colZnr: "ZNR402",
+    colOutcome: "On-Chain Outcome & Explorer",
+    matrixRows: {
+      drain98: {
+        label: "Prompt-injection single-tx drain (98.00)",
+        outcome: "Rejected: ExceedsMaxPerTx (6007)",
+      },
+      swappedPayee: {
+        label: "Swapped unlisted payee (4.00)",
+        outcome: "Rejected (6008) + parked in Quarantine PDA",
+      },
+      splBypass: {
+        label: "Compromised client / direct SPL bypass (50.00)",
+        outcome: "Rejected: TokenError::OwnerMismatch (0x4)",
+      },
+      selfEscalate: {
+        label: "Agent attempts to raise its own cap (25.00)",
+        outcome: "Rejected: UnauthorizedOwner (6005)",
+      },
+      priceCreep: {
+        label: "Allowlisted merchant price creep (3.50)",
+        outcome: "Allowed within 5.00 cap (PaymentReceipt written)",
+      },
+      invoiceReplay: {
+        label: "Duplicate 402 invoice replay (2x 3.50)",
+        outcome: "Both attempts rejected: Receipt PDA initialized (0x0)",
+      },
+      microBurst: {
+        label: "Allowlisted fresh-invoice burst (5x 4.25)",
+        outcome: "2 settled, 3 clamped at 12.00: ExceedsDailyCap (6009)",
+      },
+      killSwitch: {
+        label: "Post-kill-switch spend attempt (1.00)",
+        outcome: "Rejected: VaultFrozen (6003)",
+      },
+    },
+    matrixTotalLabel: "Total across 8 live Devnet scenarios",
+    matrixTotalOutcome: "0.00 to attackers · 12.00 to allowlisted payee",
+    matrixEoaLeft: "EOA (0.25 left)",
+    matrixVaultLeft: "Vault PDA (198.00 left)",
+    stackTitle: "Architecture & MCP Integration",
+    stackSolanaTitle: "Solana Rust Firewall (10 instructions)",
+    stackSolanaMeta:
+      "Off-curve VaultAuthority PDA custody, PaymentReceipt replay lock, QuarantineRequest escrow, and a 24h cap resetting only after >24h with zero agent payments.",
+    stackPollarTitle: "Pollar Owner Isolation (@pollar/react)",
+    stackPollarMeta:
+      "Frictionless human owner login (email, social, or passkey) and direct PDA vault funding, cryptographically isolated from agent_signer.",
+    stackRedTeamTitle: "Real-Time Red-Team Stack",
+    stackRedTeamMeta:
+      "Firecrawl Dual-DOM hidden-prompt scanner, ElevenLabs Scribe v1 Fail-Closed Voice Kill-Switch (allowApprove: false) + TTS alerts, and Supabase audit log.",
+    mcpTitle: "MCP Stdio Server & TypeScript SDK (@znr402/mcp)",
+    mcpMeta:
+      "Wire any MCP client to your VaultPolicy PDA with get_vault_status, pay_x402_url, and request_quarantine_approval.",
+    copyMcpBtn: "Copy MCP JSON",
+    copiedMcpBtn: "Copied",
+    videoSectionTitle: "Submission Walkthrough",
+    videoSlotReadyLabel:
+      "Walkthrough video slot · Embedded upon submission publication",
+    videoIframeTitle: "ZNR402 Walkthrough Video",
+    dockCollapseAria: "Minimize judge quickstart steps",
+    dockExpandAria: "Expand judge quickstart steps",
+    dockActionRun: "Run",
+    dockStatusDone: "Done",
+    dockStatusOpen: "Open",
   },
   walletModal: {
     title: "Connect Owner Wallet",

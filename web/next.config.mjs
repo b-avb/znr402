@@ -31,7 +31,9 @@ const securityHeaders = [
 export default function createNextConfig(phase) {
   /** @type {import('next').NextConfig} */
   const nextConfig = {
-    distDir: phase === PHASE_DEVELOPMENT_SERVER ? ".next-dev" : ".next",
+    distDir:
+      process.env.NEXT_DIST_DIR ||
+      (phase === PHASE_DEVELOPMENT_SERVER ? ".next-dev" : ".next"),
     reactStrictMode: true,
     poweredByHeader: false,
     transpilePackages: ["@znr402/mcp"],

@@ -54,6 +54,9 @@ vi.mock("@solana/wallet-adapter-react", () => ({
   useConnection: () => ({ connection: mockConnection }),
 }));
 
+let mockSolBalanceLamports: bigint | null = 25_000_000n;
+const mockRefreshSolBalance = vi.fn(async () => {});
+
 vi.mock("@/hooks/useOwnerWallet", () => ({
   useOwnerWallet: () => ({
     connected: true,
@@ -64,8 +67,9 @@ vi.mock("@/hooks/useOwnerWallet", () => ({
     authSource: "devnet-sandbox",
     providerLabel: "Sandbox",
     canSignAnchorTransactions: true,
-    solBalanceLamports: 25_000_000n,
-    solBalanceFormatted: "0.0250",
+    solBalanceLamports: mockSolBalanceLamports,
+    solBalanceFormatted:
+      mockSolBalanceLamports === 0n ? "0.0000" : "0.0250",
     balanceLoading: false,
     balanceError: null,
     vaultName: "cache-test-vault",
@@ -86,7 +90,7 @@ vi.mock("@/hooks/useOwnerWallet", () => ({
     openPollarWalletBalance: vi.fn(),
     openSolanaWalletModal: vi.fn(),
     connectSandboxSigner: vi.fn(),
-    refreshSolBalance: vi.fn(async () => {}),
+    refreshSolBalance: mockRefreshSolBalance,
     disconnectAll: vi.fn(async () => {}),
     signOwnerTransaction: vi.fn(async (tx) => tx),
   }),
@@ -150,6 +154,7 @@ describe("ZNR402 R3-I5 Post-Mutation Cache Invalidation, Bypass & Retry Resilien
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mockSolBalanceLamports = 25_000_000n;
     resetSolanaRpcProxyStateForTests();
     resetWhitelistCacheForTests();
     resetFaucetRateLimitsForTests();
@@ -589,4 +594,45 @@ describe("ZNR402 R3-I5 Post-Mutation Cache Invalidation, Bypass & Retry Resilien
       ).not.toBeInTheDocument();
     });
   });
+
+  it("proactively bootstraps Devnet SOL gas on wallet connect when signer balance is below 0.015 SOL", async () => {
+    mockSolBalanceLamports = 0n;
+    const defaultMintPk = Keypair.generate().publicKey;
+
+    vi.spyOn(vaultService, "fetchFaucetMetadata").mockResolvedValue({
+      configured: true,
+      dusdcMint: defaultMintPk.toBase58(),
+      decimals: 6,
+      defaultMerchant: mockMerchantPk.toBase58(),
+    });
+    vi.spyOn(vaultService, "fetchVaultOnChainSnapshot").mockResolvedValue({
+      onChainPolicy: null,
+      vaultDusdcRaw: null,
+      ownerDusdcRaw: 0n,
+    });
+    const bootstrapSpy = vi
+      .spyOn(vaultService, "requestBootstrapSol")
+      .mockResolvedValue(undefined);
+
+    const wrapper = ({ children }: { readonly children: ReactNode }) => (
+      <I18nProvider>
+        <VaultControlProvider>{children}</VaultControlProvider>
+      </I18nProvider>
+    );
+
+    renderHook(() => useVaultControl(), { wrapper });
+
+    await waitFor(() => {
+      expect(bootstrapSpy).toHaveBeenCalledTimes(1);
+    });
+    expect(bootstrapSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ownerAddress: mockOwnerPk.toBase58(),
+      }),
+    );
+    await waitFor(() => {
+      expect(mockRefreshSolBalance).toHaveBeenCalled();
+    });
+  });
 });
+

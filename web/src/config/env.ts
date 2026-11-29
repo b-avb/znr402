@@ -36,6 +36,18 @@ const solanaPubkeySchema = z
     }
   }, "Invalid base58 Solana PublicKey.");
 
+const optionalHttpsEmbedUrlSchema = z
+  .string()
+  .trim()
+  .url()
+  .refine((value) => {
+    try {
+      return new URL(value).protocol === "https:";
+    } catch {
+      return false;
+    }
+  });
+
 export interface PublicAppConfig {
   readonly solanaRpcUrl: string;
   readonly solanaCluster: "devnet" | "mainnet-beta" | "custom";
@@ -45,6 +57,7 @@ export interface PublicAppConfig {
   readonly aegisProgramIdBase58: string;
   readonly pollarApiKey: string;
   readonly isPollarApiKeyConfigured: boolean;
+  readonly demoVideoEmbedUrl: string | null;
 }
 
 export function resolvePublicAppConfig(
@@ -53,12 +66,15 @@ export function resolvePublicAppConfig(
     readonly NEXT_PUBLIC_ZNR402_PROGRAM_ID?: string | undefined;
     readonly NEXT_PUBLIC_AEGIS402_PROGRAM_ID?: string | undefined;
     readonly NEXT_PUBLIC_POLLAR_API_KEY?: string | undefined;
+    readonly NEXT_PUBLIC_DEMO_VIDEO_EMBED_URL?: string | undefined;
   } = {
     // Direct property access is required so Next.js inlines NEXT_PUBLIC_* at build time.
     NEXT_PUBLIC_SOLANA_RPC_URL: process.env.NEXT_PUBLIC_SOLANA_RPC_URL,
     NEXT_PUBLIC_ZNR402_PROGRAM_ID: process.env.NEXT_PUBLIC_ZNR402_PROGRAM_ID,
     NEXT_PUBLIC_AEGIS402_PROGRAM_ID: process.env.NEXT_PUBLIC_AEGIS402_PROGRAM_ID,
     NEXT_PUBLIC_POLLAR_API_KEY: process.env.NEXT_PUBLIC_POLLAR_API_KEY,
+    NEXT_PUBLIC_DEMO_VIDEO_EMBED_URL:
+      process.env.NEXT_PUBLIC_DEMO_VIDEO_EMBED_URL,
   },
 ): PublicAppConfig {
   const rpcCandidate =
@@ -79,6 +95,14 @@ export function resolvePublicAppConfig(
     ? rawPollarKey
     : SANDBOX_POLLAR_API_KEY;
 
+  const rawVideoCandidate =
+    rawEnv.NEXT_PUBLIC_DEMO_VIDEO_EMBED_URL?.trim() ?? "";
+  const parsedVideo =
+    rawVideoCandidate.length > 0
+      ? optionalHttpsEmbedUrlSchema.safeParse(rawVideoCandidate)
+      : null;
+  const demoVideoEmbedUrl = parsedVideo?.success ? parsedVideo.data : null;
+
   const lowerRpc = solanaRpcUrl.toLowerCase();
   const solanaCluster: PublicAppConfig["solanaCluster"] = lowerRpc.includes(
     "devnet",
@@ -97,6 +121,7 @@ export function resolvePublicAppConfig(
     aegisProgramIdBase58: znrProgramIdBase58,
     pollarApiKey,
     isPollarApiKeyConfigured,
+    demoVideoEmbedUrl,
   });
 }
 

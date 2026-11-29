@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowRight, RefreshCw } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { WorkspaceSection } from "@/components/layout/AppSidebar";
 import { AddressRow } from "@/components/ui/AddressRow";
 import { Button } from "@/components/ui/Button";
@@ -28,6 +28,7 @@ export function OverviewView({ onNavigate }: OverviewViewProps) {
     connected,
     connecting,
     address,
+    authSource,
     canSignAnchorTransactions,
     solBalanceFormatted,
     balanceLoading,
@@ -41,6 +42,7 @@ export function OverviewView({ onNavigate }: OverviewViewProps) {
     setVaultName,
     openConnectModal,
     openPollarRamp,
+    connectSandboxSigner,
   } = useOwnerWallet();
 
   const {
@@ -66,6 +68,28 @@ export function OverviewView({ onNavigate }: OverviewViewProps) {
   } = useVaultControl();
 
   const [withdrawError, setWithdrawError] = useState<string | null>(null);
+  const pendingPollarAutoInitRef = useRef(false);
+
+  useEffect(() => {
+    if (
+      pendingPollarAutoInitRef.current &&
+      connected &&
+      address &&
+      canSignAnchorTransactions &&
+      !isVaultInitialized &&
+      actionPending === null
+    ) {
+      pendingPollarAutoInitRef.current = false;
+      void initializeVault();
+    }
+  }, [
+    connected,
+    address,
+    canSignAnchorTransactions,
+    isVaultInitialized,
+    actionPending,
+    initializeVault,
+  ]);
 
   if (!connected || !address) {
     return (
@@ -125,6 +149,23 @@ export function OverviewView({ onNavigate }: OverviewViewProps) {
         <div className="flex flex-wrap items-center gap-2">
           {!canSignAnchorTransactions ? (
             <>
+              {!isVaultInitialized && authSource === "pollar-embedded" ? (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  loading={actionPending === "initialize"}
+                  disabled={Boolean(vaultNameError) || actionPending !== null}
+                  onClick={() => {
+                    pendingPollarAutoInitRef.current = true;
+                    connectSandboxSigner();
+                  }}
+                >
+                  {actionPending === "initialize"
+                    ? m.common.initializing
+                    : m.common.initializeVault}
+                </Button>
+              ) : null}
+
               {isVaultInitialized ? (
                 <Button
                   variant={
@@ -158,8 +199,16 @@ export function OverviewView({ onNavigate }: OverviewViewProps) {
                   {m.overview.fundWallet}
                 </Button>
               ) : null}
-              <Button variant="primary" size="sm" onClick={openConnectModal}>
-                {m.common.connectSigner}
+              <Button
+                variant={
+                  authSource === "pollar-embedded" ? "ghost" : "primary"
+                }
+                size="sm"
+                onClick={openConnectModal}
+              >
+                {authSource === "pollar-embedded"
+                  ? m.common.switchWallet
+                  : m.common.connectSigner}
               </Button>
             </>
           ) : !isVaultInitialized ? (

@@ -125,6 +125,7 @@ export function VaultControlProvider({
   const va = m.vaultActions;
   const {
     connected,
+    canSignAnchorTransactions,
     publicKey: ownerPublicKey,
     solBalanceLamports,
     vaultPreview,
@@ -322,19 +323,64 @@ export function VaultControlProvider({
     setActionError(null);
   }, []);
 
+  const bootstrappedOwnersRef = useRef<Set<string>>(new Set());
+
+  // Proactively fund Devnet SOL gas as soon as Phantom/Brave/Solflare/Pollar/Sandbox connects with < 0.015 SOL,
+  // so browser wallet extension popups simulate against an already-funded account without warning banners.
+  useEffect(() => {
+    if (
+      !connected ||
+      !canSignAnchorTransactions ||
+      !ownerPublicKey ||
+      !faucetMeta.configured ||
+      solBalanceLamports === null ||
+      solBalanceLamports >= 15_000_000n
+    ) {
+      return;
+    }
+    const ownerBase58 = ownerPublicKey.toBase58();
+    if (bootstrappedOwnersRef.current.has(ownerBase58)) {
+      return;
+    }
+    bootstrappedOwnersRef.current.add(ownerBase58);
+    requestBootstrapSol({
+      ownerAddress: ownerBase58,
+      agentAddress: sessionAgentAddress || undefined,
+    })
+      .then(() => refreshSolBalance())
+      .catch(() => {
+        bootstrappedOwnersRef.current.delete(ownerBase58);
+      });
+  }, [
+    connected,
+    canSignAnchorTransactions,
+    ownerPublicKey,
+    faucetMeta.configured,
+    solBalanceLamports,
+    sessionAgentAddress,
+    refreshSolBalance,
+  ]);
+
   const ensureOwnerGasIfNeeded = useCallback(async () => {
-    if (!ownerPublicKey || !faucetMeta.configured) {
+    if (!ownerPublicKey || (!faucetMetaLoading && !faucetMeta.configured)) {
       return;
     }
     if (solBalanceLamports !== null && solBalanceLamports >= 15_000_000n) {
       return;
     }
-    await requestBootstrapSol({
-      ownerAddress: ownerPublicKey.toBase58(),
-      agentAddress: sessionAgentAddress || undefined,
-    });
+    try {
+      await requestBootstrapSol({
+        ownerAddress: ownerPublicKey.toBase58(),
+        agentAddress: sessionAgentAddress || undefined,
+      });
+    } catch (err: unknown) {
+      if (!faucetMetaLoading) {
+        throw err;
+      }
+    }
   }, [
     ownerPublicKey,
+    faucetMetaLoading,
     faucetMeta.configured,
     solBalanceLamports,
     sessionAgentAddress,

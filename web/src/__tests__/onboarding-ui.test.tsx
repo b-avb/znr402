@@ -189,7 +189,7 @@ describe("ZNR402 Minimal Control Plane & Vault/Faucet Controls", () => {
     mockVault = buildMockVault();
   });
 
-  it("renders minimal left-sidebar shell and working Overview, Policy, Addresses, and Security views", () => {
+  it("renders minimal left-sidebar shell, Judge Landing with 98.00 vs 0.00 contrast, 3 steps, video slot, Explorer proofs, and working views", () => {
     const { container } = render(<ControlPlaneShell />);
 
     expect(screen.getAllByText("ZNR402").length).toBeGreaterThanOrEqual(1);
@@ -197,13 +197,44 @@ describe("ZNR402 Minimal Control Plane & Vault/Faucet Controls", () => {
 
     expect(
       screen.getByRole("heading", {
-        name: "On-chain firewall for AI agent wallets",
+        name: "Same hijacked agent: 98.00 lost with a .env key, 0.00 with ZNR402.",
       }),
     ).toBeInTheDocument();
 
-    fireEvent.click(
-      screen.getByRole("button", { name: "Connect Owner Wallet" }),
+    expect(
+      screen.getByText(
+        "ZNR402 is an on-chain surge-clamping Rust firewall and MCP adapter that stops prompt-injection wallet drains for x402 AI agents on Solana.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("-98.00 dUSDC")).toBeInTheDocument();
+    expect(screen.getByText("0.00 dUSDC")).toBeInTheDocument();
+    expect(screen.getByText(/Devnet Sandbox Signer/i)).toBeInTheDocument();
+    expect(screen.getByText("Initialize Vault")).toBeInTheDocument();
+    expect(screen.getByText("Mint 100 dUSDC")).toBeInTheDocument();
+    expect(screen.getByText("Run Red-Team")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Walkthrough video slot · Embedded upon submission publication",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/No monthly bill/i)).toBeInTheDocument();
+    expect(container.textContent).not.toContain("0.0002");
+
+    // Verify all 3 Explorer proof links match README.md top links
+    const links = Array.from(container.querySelectorAll("a")).map((a) =>
+      a.getAttribute("href"),
     );
+    expect(links).toContain(
+      "https://explorer.solana.com/tx/2NTrVYFYuYCH7mcNmKXj9s759kPXEo4p7ihSmXT5GgcLWGR6xWMjSuRHuKxo4FbRDZBoZX6b5xzM1VeFQKz3cLUA?cluster=devnet",
+    );
+    expect(links).toContain(
+      "https://explorer.solana.com/tx/77NPm94j8e2V7hudjUD5RRop8QvW9ePtVCq41MDt8PojmmBLiksUgdZ2MpPbhQWd7yGJXvdU89gLTLgEVTRWLVx?cluster=devnet",
+    );
+    expect(links).toContain(
+      "https://explorer.solana.com/tx/4NpY5ZrExYtgkhnUTTTDJU7BMtKgVu3vJE4XFZzi6V5t5W3DNT2cMSma2eyNgNBHTPiR5RxFXKtudHjTer7LgA5M?cluster=devnet",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Enter Live Demo" }));
     expect(mockSession.openConnectModal).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole("button", { name: "Policy" }));
@@ -219,6 +250,20 @@ describe("ZNR402 Minimal Control Plane & Vault/Faucet Controls", () => {
     fireEvent.click(screen.getByRole("button", { name: "Addresses" }));
     expect(
       screen.getByRole("heading", { name: "Vault Addresses" }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Overview" }));
+    expect(
+      screen.getByRole("heading", {
+        name: "On-chain firewall for AI agent wallets",
+      }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Judge Brief" }));
+    expect(
+      screen.getByRole("heading", {
+        name: "Same hijacked agent: 98.00 lost with a .env key, 0.00 with ZNR402.",
+      }),
     ).toBeInTheDocument();
 
     assertZeroForbiddenStrings(container);
@@ -387,4 +432,141 @@ describe("ZNR402 Minimal Control Plane & Vault/Faucet Controls", () => {
 
     assertZeroForbiddenStrings(container);
   });
+
+  it("keeps floating JudgeQuickstartDock accessible across tabs with live step progress and collapse/expand", () => {
+    const ownerPk = Keypair.generate().publicKey;
+    const previewOutcome = computeVaultPreview(
+      ownerPk,
+      "prod-agent-01",
+      AEGIS402_PROGRAM_ID,
+    );
+
+    mockSession = buildMockSession({
+      connected: true,
+      verified: true,
+      publicKey: ownerPk,
+      address: ownerPk.toBase58(),
+      authSource: "devnet-sandbox",
+      providerLabel: "Sandbox · Ephemeral Owner",
+      canSignAnchorTransactions: true,
+      solBalanceLamports: 25_000_000n,
+      solBalanceFormatted: "0.0250",
+      vaultPreview: previewOutcome.preview,
+    });
+
+    const { rerender, container } = render(<ControlPlaneShell />);
+
+    // Navigate to Addresses tab — floating dock stays mounted and shows 0/3
+    fireEvent.click(screen.getByRole("button", { name: "Addresses" }));
+    const dock = screen.getByRole("complementary", { name: "Judge Quickstart" });
+    expect(dock).toHaveTextContent("0/3");
+
+    // Trigger Step 01 directly from floating dock without returning to Overview
+    fireEvent.click(
+      screen.getByRole("button", { name: /01\s*Initialize Vault/i }),
+    );
+    expect(mockVault.initializeVault).toHaveBeenCalledTimes(1);
+
+    // Simulate vault initialized -> 1/3 and trigger Step 02 directly from dock
+    mockVault = buildMockVault({
+      isVaultInitialized: true,
+      vaultDusdcRaw: 0n,
+      vaultDusdcFormatted: "0.00",
+    });
+    rerender(<ControlPlaneShell />);
+    expect(
+      screen.getByRole("complementary", { name: "Judge Quickstart" }),
+    ).toHaveTextContent("1/3");
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /02\s*Mint 100 dUSDC/i }),
+    );
+    expect(mockVault.mintJudgeDusdc).toHaveBeenCalledTimes(1);
+
+    // Minimize and re-expand floating dock
+    fireEvent.click(
+      screen.getByRole("button", { name: "Minimize judge quickstart steps" }),
+    );
+    expect(
+      screen.getByRole("button", { name: "Expand judge quickstart steps" }),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Expand judge quickstart steps" }),
+    );
+    expect(
+      screen.getByRole("button", { name: "Minimize judge quickstart steps" }),
+    ).toBeInTheDocument();
+
+    assertZeroForbiddenStrings(container);
+  });
+
+  it("pairs Policy Co-Signer and triggers initializeVault in 1 click for Pollar Embedded without opening ConnectWalletModal", async () => {
+    const pollarOwnerPk = Keypair.generate().publicKey;
+    const pollarPreview = computeVaultPreview(
+      pollarOwnerPk,
+      "prod-agent-01",
+      AEGIS402_PROGRAM_ID,
+    );
+    const connectSandboxSigner = vi.fn();
+    const openConnectModal = vi.fn();
+    const initializeVault = vi.fn(async () => {});
+
+    mockSession = buildMockSession({
+      connected: true,
+      verified: true,
+      publicKey: pollarOwnerPk,
+      address: pollarOwnerPk.toBase58(),
+      authSource: "pollar-embedded",
+      providerLabel: "Pollar · Email / Passkey Wallet",
+      canSignAnchorTransactions: false,
+      isPollarConfigured: true,
+      isPollarAuthenticated: true,
+      pollarSolanaAddress: pollarOwnerPk.toBase58(),
+      vaultPreview: pollarPreview.preview,
+      connectSandboxSigner,
+      openConnectModal,
+    });
+    mockVault = buildMockVault({
+      isVaultInitialized: false,
+      initializeVault,
+    });
+
+    const { rerender } = render(<ControlPlaneShell />);
+
+    // OverviewView renders primary "Initialize Vault" button for Pollar Embedded
+    fireEvent.click(screen.getByRole("button", { name: "Initialize Vault" }));
+    expect(connectSandboxSigner).toHaveBeenCalledTimes(1);
+    expect(openConnectModal).not.toHaveBeenCalled();
+    expect(initializeVault).not.toHaveBeenCalled();
+
+    // Simulate Policy Co-Signer becoming active right after connectSandboxSigner()
+    const signerPk = Keypair.generate().publicKey;
+    const signerPreview = computeVaultPreview(
+      signerPk,
+      "prod-agent-01",
+      AEGIS402_PROGRAM_ID,
+    );
+    mockSession = buildMockSession({
+      connected: true,
+      verified: true,
+      publicKey: signerPk,
+      address: signerPk.toBase58(),
+      authSource: "devnet-sandbox",
+      providerLabel: "Pollar · Email / Passkey Wallet + Signer",
+      canSignAnchorTransactions: true,
+      isPollarConfigured: true,
+      isPollarAuthenticated: true,
+      pollarSolanaAddress: pollarOwnerPk.toBase58(),
+      vaultPreview: signerPreview.preview,
+      connectSandboxSigner,
+      openConnectModal,
+    });
+
+    rerender(<ControlPlaneShell />);
+
+    await waitFor(() => {
+      expect(initializeVault).toHaveBeenCalledTimes(1);
+    });
+  });
 });
+

@@ -269,7 +269,7 @@ describe("i18n Localization System (EN / ES / PT)", () => {
     expect(document.documentElement.lang).toBe("en");
     expect(
       screen.getByRole("heading", {
-        name: "On-chain firewall for AI agent wallets",
+        name: "Same hijacked agent: 98.00 lost with a .env key, 0.00 with ZNR402.",
       }),
     ).toBeInTheDocument();
     expect(
@@ -284,7 +284,7 @@ describe("i18n Localization System (EN / ES / PT)", () => {
 
     expect(
       screen.getByRole("heading", {
-        name: "Firewall on-chain para billeteras de agentes IA",
+        name: "El mismo agente secuestrado: pierde 98.00 con llave en .env y 0.00 con ZNR402.",
       }),
     ).toBeInTheDocument();
     expect(
@@ -328,7 +328,7 @@ describe("i18n Localization System (EN / ES / PT)", () => {
       }),
     ).toBeInTheDocument();
 
-    // Unmount and remount to verify localStorage hydration restores PT
+    // Unmount and remount to verify localStorage hydration restores PT on default Judge Brief landing
     unmount();
     mockSession = buildMockSession({ isConnectModalOpen: false });
     render(
@@ -340,7 +340,7 @@ describe("i18n Localization System (EN / ES / PT)", () => {
     await waitFor(() => {
       expect(
         screen.getByRole("heading", {
-          name: "Firewall on-chain para carteiras de agentes IA",
+          name: "O mesmo agente sequestrado: perde 98.00 com chave em .env e 0.00 com ZNR402.",
         }),
       ).toBeInTheDocument();
     });

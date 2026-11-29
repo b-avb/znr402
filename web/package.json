@@ -5,6 +5,7 @@
   "description": "ZNR402 Control Plane & Live Red-Team Arena — Next.js control plane with Pollar and Solana Wallet Adapter.",
   "scripts": {
     "dev": "next dev",
+    "prebuild": "pnpm --dir ../packages/znr402-mcp build",
     "build": "next build",
     "start": "next start",
     "lint": "next lint",

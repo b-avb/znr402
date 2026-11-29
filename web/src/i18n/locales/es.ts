@@ -13,6 +13,7 @@ export const esMessages: Messages = {
     policy: "Políticas",
     addresses: "Direcciones",
     security: "Seguridad",
+    briefing: "Guía Jueces",
   },
   shell: {
     openNavigation: "Abrir navegación",
@@ -62,6 +63,109 @@ export const esMessages: Messages = {
     connecting: "Conectando…",
     connectOwnerWallet: "Conectar Billetera Propietaria",
     providersCaption: "Pollar · Phantom · Solflare · Sandbox",
+  },
+  judgeLanding: {
+    programLabel: "Programa en Solana Devnet",
+    eyebrowMeta: "Slot 527393442 · 272/272 pruebas",
+    contrastHeading:
+      "El mismo agente secuestrado: pierde 98.00 con llave en .env y 0.00 con ZNR402.",
+    oneLiner:
+      "ZNR402 es un firewall en Rust limitador de picos on-chain y adaptador MCP que frena vaciados por inyección de prompt en billeteras de agentes IA x402 en Solana.",
+    eoaColumnLabel: "Llave EOA en .env",
+    eoaLossValue: "-98.00 dUSDC",
+    eoaOutcome: "Drenado en una transferencia SPL",
+    znrColumnLabel: "Bóveda PDA Off-Curve ZNR402",
+    znrLossValue: "0.00 dUSDC",
+    znrOutcome: "Rechazado · ExceedsMaxPerTx (6007)",
+    guaranteesLine:
+      "Custodia PDA fuera de curva (isOnCurve: false) · Ningún periodo de 24 h de pagos firmados por el agente supera daily_cap · Sin factura mensual.",
+    enterDemoBtn: "Entrar a la Demo en Vivo",
+    openVaultBtn: "Abrir Panel de Bóveda",
+    sandboxHint:
+      "Ruta rápida para jueces: elige Devnet Sandbox Signer (llave instantánea sin extensión) o inicia sesión con Pollar.",
+    stepsTitle: "Pasos para el Juez",
+    step1Title: "Inicializar la bóveda",
+    step1Meta:
+      "Despliega tus PDAs VaultPolicy y VaultAuthority fuera de curva en Solana Devnet.",
+    step2Title: "Acuñar 100 dUSDC",
+    step2Meta:
+      "Fondea el PDA de la bóveda en un clic con el faucet (y opcionalmente liquida una factura HTTP 402 legítima de 2.00 dUSDC en Pagos).",
+    step3Title: "Correr el Red-Team",
+    step3Meta:
+      "Lanza un ataque de inyección de prompt en Red-Team y prueba también el Voice Kill-Switch diciendo «Freeze my wallet».",
+    proofsSectionTitle: "3 Pruebas Clave On-Chain (Solana Devnet Explorer)",
+    proofDrainLabel: "Drenaje con llave en .env (98.00 dUSDC perdidos)",
+    proofRejectLabel: "Rechazo ZNR402 · ExceedsMaxPerTx (6007)",
+    proofQuarantineLabel: "Cuarentena de 4.00 dUSDC en ZNR402 (0.00 movidos)",
+    matrixTitle: "Benchmark Adversarial en Vivo en Solana Devnet (8 Escenarios)",
+    matrixSubtitle:
+      "Ambos inician con 210.00 en la cadena (max_per_tx = 5.00, daily_cap = 12.00, 1 comercio en lista blanca). Saldos leídos directamente de Solana Devnet.",
+    colAttack: "Ataque",
+    colEoa: "Llave .env",
+    colZnr: "ZNR402",
+    colOutcome: "Resultado en Cadena y Explorer",
+    matrixRows: {
+      drain98: {
+        label: "Drenaje por prompt injection (98.00)",
+        outcome: "Rechazado: ExceedsMaxPerTx (6007)",
+      },
+      swappedPayee: {
+        label: "Destinatario cambiado fuera de lista (4.00)",
+        outcome: "Rechazado (6008) + retenido en Quarantine PDA",
+      },
+      splBypass: {
+        label: "Bypass SPL directo sin pasar por SDK (50.00)",
+        outcome: "Rechazado: TokenError::OwnerMismatch (0x4)",
+      },
+      selfEscalate: {
+        label: "Agente intenta subir su propio límite (25.00)",
+        outcome: "Rechazado: UnauthorizedOwner (6005)",
+      },
+      priceCreep: {
+        label: "Subida de precio de comercio permitido (3.50)",
+        outcome: "Permitido dentro del tope de 5.00 (PaymentReceipt)",
+      },
+      invoiceReplay: {
+        label: "Replay de la misma factura 402 (2x 3.50)",
+        outcome: "Ambos intentos rechazados: recibo ya inicializado (0x0)",
+      },
+      microBurst: {
+        label: "Ráfaga de 5 facturas nuevas permitidas (5x 4.25)",
+        outcome: "2 liquidadas, 3 frenadas en 12.00: ExceedsDailyCap (6009)",
+      },
+      killSwitch: {
+        label: "Intento de gasto tras activar Kill-Switch (1.00)",
+        outcome: "Rechazado: VaultFrozen (6003)",
+      },
+    },
+    matrixTotalLabel: "Total en 8 ataques reales en Devnet",
+    matrixTotalOutcome: "0.00 a atacantes · 12.00 al comercio permitido",
+    matrixEoaLeft: "EOA (0.25 restante)",
+    matrixVaultLeft: "PDA (198.00 restante)",
+    stackTitle: "Arquitectura y Adaptador MCP",
+    stackSolanaTitle: "Firewall Rust en Solana (10 instrucciones)",
+    stackSolanaMeta:
+      "Custodia en VaultAuthority PDA fuera de curva, bloqueo de replay con PaymentReceipt, cuarentena on-chain y ventana de 24 h que solo se reinicia tras >24 h sin pagos del agente.",
+    stackPollarTitle: "Aislamiento del Propietario con Pollar (@pollar/react)",
+    stackPollarMeta:
+      "Onboarding del propietario humano por correo, social o passkey y fondeo directo al PDA, separado criptográficamente de la sesión agent_signer.",
+    stackRedTeamTitle: "Stack Red-Team en Tiempo Real",
+    stackRedTeamMeta:
+      "Escáner Dual-DOM con Firecrawl, Voice Kill-Switch asimétrico con ElevenLabs Scribe v1 (allowApprove: false) + alertas TTS y registro de auditoría en Supabase.",
+    mcpTitle: "Servidor MCP Stdio y SDK TypeScript (@znr402/mcp)",
+    mcpMeta:
+      "Conecta cualquier agente MCP a tu VaultPolicy PDA con get_vault_status, pay_x402_url y request_quarantine_approval.",
+    copyMcpBtn: "Copiar JSON MCP",
+    copiedMcpBtn: "Copiado",
+    videoSectionTitle: "Video de Entrega",
+    videoSlotReadyLabel:
+      "Espacio reservado para el video de entrega · Se habilita al publicar la entrega",
+    videoIframeTitle: "Video demostrativo de ZNR402",
+    dockCollapseAria: "Minimizar pasos rápidos para jueces",
+    dockExpandAria: "Expandir pasos rápidos para jueces",
+    dockActionRun: "Ejecutar",
+    dockStatusDone: "Listo",
+    dockStatusOpen: "Abrir",
   },
   walletModal: {
     title: "Conectar Billetera Propietaria",
