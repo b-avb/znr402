@@ -199,14 +199,14 @@ The Next.js Control Plane (`web/`, localized in **English**, **Spanish**, and **
 
 ---
 
-## 8. Adversarial Verification Suites (`272 / 272` Passing)
+## 8. Adversarial Verification Suites (`275 / 275` Passing)
 
 | Test Suite | Location | Passing | Coverage |
 | :--- | :--- | :--- | :--- |
 | **Anchor On-Chain Exploit & Rust Unit Suite** | [`anchor/tests/znr402.ts`](./anchor/tests/znr402.ts) · [`anchor/programs/znr402`](./anchor/programs/znr402/src/state/vault_policy.rs) | `22 / 22` + `8 / 8` | Direct `.env` SPL bypass (`OwnerMismatch`), `ExceedsMaxPerTx`, `RecipientNotWhitelisted`, `ExceedsDailyCap`, 24h boundary burst clamp (`> 86,400s` idle reset), `PaymentReceipt` replay lock across direct + quarantine approval, `WhitelistEntry` `O(1)` PDA revocation parity, emergency freeze & owner withdrawal. |
 | **MCP Unit, SSRF & Stdio Framing** | [`packages/znr402-mcp/test`](./packages/znr402-mcp/test) | `45 / 45` | PDA derivation, `HTTP 402` challenge/header codecs, inactivity-clamped 24h budget math, socket-pinned IPv4/IPv6/DNS-rebinding SSRF guards, bounded RPC/DNS timeouts, recursive secret redaction, and MCP JSON-RPC stdio cancellation. |
 | **Opaque-Box E2E Harness** | [`tests/e2e`](./tests/e2e) | `108 / 108` | Multi-turn live stdio MCP sessions, pairwise policy combinations, near-24h boundary double-spend rejection (`T3-13`), Red-Team rejections, and quarantine lifecycles. |
-| **Web Control Plane, RPC Proxy & Security** | [`web/src/__tests__`](./web/src/__tests__) | `89 / 89` | Byte-for-byte Anchor `accountsStrict` wire-parity across all 10 instructions, 8 `HTTP 402` spoof/replay/front-running vectors, allowlisted `/api/solana-rpc` proxy + post-mutation cache invalidation, IPv6/NAT64 SSRF guards, Fail-Closed Voice Kill-Switch, EN/ES/PT i18n, and Pollar/Wallet session flows. |
+| **Web Control Plane, RPC Proxy & Security** | [`web/src/__tests__`](./web/src/__tests__) | `92 / 92` | Byte-for-byte Anchor `accountsStrict` wire-parity across all 10 instructions, 8 `HTTP 402` spoof/replay/front-running vectors, allowlisted `/api/solana-rpc` proxy + post-mutation cache invalidation, IPv6/NAT64 SSRF guards, Fail-Closed Voice Kill-Switch, EN/ES/PT i18n, and Pollar/Wallet session flows. |
 
 ---
 
@@ -251,7 +251,7 @@ npx ts-node scripts/benchmark-devnet.ts
 
 Built by an independent Systems Engineer & Solana/AI builder for the **Dev3pack Global Hackathon (November 2026)**:
 - **Nov 23–26, 2026 (Pre-Kickoff R&D & Core Engineering):** Designed the off-curve PDA firewall threat model, implemented and deployed the 10-instruction Anchor Rust program on Solana Devnet (`3LPrRgo2DqCa7BC3aBBn37QRMHURofcpY2svJ2H5LUWB`), and built the foundational `x402` CPI SDK, stdio MCP server, and minimal control plane shell.
-- **Nov 27–29, 2026 (Hackathon Sprint):** Rebranded to **ZNR402**, engineered the Firecrawl Dual-DOM scanner, Micro-Tx Salami Burst simulation, ElevenLabs Scribe v1 Asymmetric Fail-Closed Voice Kill-Switch & phonetic TTS alerts, Pollar native funding integration, EN/ES/PT localization, inactivity-clamped 24h cap upgrade (`Slot 527393442`), live Devnet adversarial benchmark, and full security & wire-parity audit remediation (`272/272` automated tests across the monorepo).
+- **Nov 27–29, 2026 (Hackathon Sprint):** Rebranded to **ZNR402**, engineered the Firecrawl Dual-DOM scanner, Micro-Tx Salami Burst simulation, ElevenLabs Scribe v1 Asymmetric Fail-Closed Voice Kill-Switch & phonetic TTS alerts, Pollar native funding integration, EN/ES/PT localization, inactivity-clamped 24h cap upgrade (`Slot 527393442`), live Devnet adversarial benchmark, and full security & wire-parity audit remediation (`275/275` automated tests across the monorepo).
 
 ---
 

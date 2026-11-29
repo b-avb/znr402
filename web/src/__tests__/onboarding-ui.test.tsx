@@ -219,6 +219,8 @@ describe("ZNR402 Minimal Control Plane & Vault/Faucet Controls", () => {
     ).toBeInTheDocument();
     expect(screen.getByText(/No monthly bill/i)).toBeInTheDocument();
     expect(container.textContent).not.toContain("0.0002");
+    expect(container.textContent).toContain('"command": "npx"');
+    expect(container.textContent).toContain('"@znr402/mcp"');
 
     // Verify all 3 Explorer proof links match README.md top links
     const links = Array.from(container.querySelectorAll("a")).map((a) =>

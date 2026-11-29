@@ -56,14 +56,14 @@ export function JudgeLandingView({
     {
       mcpServers: {
         znr402: {
-          command: "node",
-          args: ["/path/to/znr402/packages/znr402-mcp/dist/cli.js"],
+          command: "npx",
+          args: ["-y", "@znr402/mcp"],
           env: {
             SOLANA_RPC_URL: "https://api.devnet.solana.com",
             ZNR402_PROGRAM_ID: programId,
             ZNR402_VAULT_POLICY:
               vaultPreview?.vaultPolicy ?? "<YOUR_VAULT_POLICY_PDA>",
-            ZNR402_AGENT_KEYPAIR: "/path/to/agent-session-keypair.json",
+            ZNR402_AGENT_KEYPAIR: "<PATH_OR_64_BYTE_JSON_ARRAY>",
           },
         },
       },

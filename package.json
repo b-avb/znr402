@@ -2,6 +2,7 @@
   "name": "znr402-monorepo",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "description": "ZNR402 — On-chain Rust surge-clamping firewall & MCP adapter stopping prompt-injection wallet drains for x402 AI agents on Solana.",
   "scripts": {
     "anchor:build": "pnpm --dir anchor run build || (cd anchor && anchor build)",

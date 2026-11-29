@@ -48,6 +48,51 @@ const optionalHttpsEmbedUrlSchema = z
     }
   });
 
+function normalizeHttpsVideoEmbedUrl(validatedHttpsUrl: string): string {
+  try {
+    const parsed = new URL(validatedHttpsUrl);
+    const host = parsed.hostname.toLowerCase();
+
+    if (host === "youtu.be") {
+      const id = parsed.pathname.split("/").filter(Boolean)[0];
+      if (id && /^[A-Za-z0-9_-]{6,32}$/.test(id)) {
+        return `https://www.youtube.com/embed/${id}`;
+      }
+    }
+
+    if (
+      host === "youtube.com" ||
+      host === "www.youtube.com" ||
+      host === "m.youtube.com"
+    ) {
+      if (parsed.pathname === "/watch") {
+        const id = parsed.searchParams.get("v");
+        if (id && /^[A-Za-z0-9_-]{6,32}$/.test(id)) {
+          return `https://www.youtube.com/embed/${id}`;
+        }
+      }
+      const shortsMatch = /^\/shorts\/([A-Za-z0-9_-]{6,32})/.exec(
+        parsed.pathname,
+      );
+      if (shortsMatch?.[1]) {
+        return `https://www.youtube.com/embed/${shortsMatch[1]}`;
+      }
+    }
+
+    if (host === "loom.com" || host === "www.loom.com") {
+      const shareMatch = /^\/share\/([A-Za-z0-9_-]{8,64})/.exec(
+        parsed.pathname,
+      );
+      if (shareMatch?.[1]) {
+        return `https://www.loom.com/embed/${shareMatch[1]}`;
+      }
+    }
+  } catch {
+    // Fall back to validated HTTPS URL as-is
+  }
+  return validatedHttpsUrl;
+}
+
 export interface PublicAppConfig {
   readonly solanaRpcUrl: string;
   readonly solanaCluster: "devnet" | "mainnet-beta" | "custom";
@@ -101,7 +146,9 @@ export function resolvePublicAppConfig(
     rawVideoCandidate.length > 0
       ? optionalHttpsEmbedUrlSchema.safeParse(rawVideoCandidate)
       : null;
-  const demoVideoEmbedUrl = parsedVideo?.success ? parsedVideo.data : null;
+  const demoVideoEmbedUrl = parsedVideo?.success
+    ? normalizeHttpsVideoEmbedUrl(parsedVideo.data)
+    : null;
 
   const lowerRpc = solanaRpcUrl.toLowerCase();
   const solanaCluster: PublicAppConfig["solanaCluster"] = lowerRpc.includes(

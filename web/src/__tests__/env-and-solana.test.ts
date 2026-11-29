@@ -44,7 +44,7 @@ describe("Public environment security & validation (env.ts)", () => {
     expect(fallbackCfg.znrProgramIdBase58).toBe(fallbackProg);
   });
 
-  it("activates live Pollar mode when NEXT_PUBLIC_POLLAR_API_KEY is provided", () => {
+  it("activates live Pollar mode and normalizes YouTube/Loom video embed URLs", () => {
     const cfg = resolvePublicAppConfig({
       NEXT_PUBLIC_SOLANA_RPC_URL:
         "https://my-quicknode.solana-devnet.quiknode.pro/abc/",
@@ -53,6 +53,32 @@ describe("Public environment security & validation (env.ts)", () => {
     expect(cfg.isPollarApiKeyConfigured).toBe(true);
     expect(cfg.pollarApiKey).toBe("pk_live_pollar_demo_123");
     expect(cfg.solanaCluster).toBe("devnet");
+
+    expect(
+      resolvePublicAppConfig({
+        NEXT_PUBLIC_DEMO_VIDEO_EMBED_URL:
+          "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      }).demoVideoEmbedUrl,
+    ).toBe("https://www.youtube.com/embed/dQw4w9WgXcQ");
+
+    expect(
+      resolvePublicAppConfig({
+        NEXT_PUBLIC_DEMO_VIDEO_EMBED_URL: "https://youtu.be/dQw4w9WgXcQ?si=abc",
+      }).demoVideoEmbedUrl,
+    ).toBe("https://www.youtube.com/embed/dQw4w9WgXcQ");
+
+    expect(
+      resolvePublicAppConfig({
+        NEXT_PUBLIC_DEMO_VIDEO_EMBED_URL:
+          "https://www.loom.com/share/a1b2c3d4e5f6g7h8",
+      }).demoVideoEmbedUrl,
+    ).toBe("https://www.loom.com/embed/a1b2c3d4e5f6g7h8");
+
+    expect(
+      resolvePublicAppConfig({
+        NEXT_PUBLIC_DEMO_VIDEO_EMBED_URL: "http://insecure.example.com/embed",
+      }).demoVideoEmbedUrl,
+    ).toBeNull();
   });
 
   it("rejects non-HTTP(S) RPC URL injection and malformed Solana Program IDs", () => {
