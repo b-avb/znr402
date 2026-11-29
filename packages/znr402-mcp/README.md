@@ -20,21 +20,14 @@ Standard `x402` and Solana agent toolkits expect an `Ed25519` private key holdin
 
 ## Quickstart: Claude Desktop / Cursor MCP Server
 
-Build the workspace package from the repository root:
-
-```bash
-pnpm install
-pnpm --filter @znr402/mcp build
-```
-
-Add the stdio server to your `claude_desktop_config.json` or `.cursor/mcp.json`:
+Add the published `@znr402/mcp` stdio server directly to your `claude_desktop_config.json` or `.cursor/mcp.json` (or point `"command": "node"` to `./packages/znr402-mcp/dist/cli.js` after running `pnpm --filter @znr402/mcp build`):
 
 ```json
 {
   "mcpServers": {
     "znr402": {
-      "command": "node",
-      "args": ["/absolute/path/to/znr402/packages/znr402-mcp/dist/cli.js"],
+      "command": "npx",
+      "args": ["-y", "@znr402/mcp"],
       "env": {
         "SOLANA_RPC_URL": "https://api.devnet.solana.com",
         "ZNR402_PROGRAM_ID": "3LPrRgo2DqCa7BC3aBBn37QRMHURofcpY2svJ2H5LUWB",

@@ -100,7 +100,7 @@ function resolveSupabaseCredentials(): {
     if (parsed.protocol !== "https:") {
       return null;
     }
-    return { url: url.replace(/\/$/, ""), key };
+    return { url: parsed.origin, key };
   } catch {
     return null;
   }

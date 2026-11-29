@@ -3,7 +3,7 @@
 **ZNR402 is an on-chain surge-clamping Rust firewall and MCP adapter that stops prompt-injection wallet drains for `x402` AI agents on Solana.**
 
 - **Demo Video:** *Pending publication at final submission*
-- **Live Demo:** *Pending publication at final submission*
+- **Live Demo:** [`https://znr402.vercel.app`](https://znr402.vercel.app)
 - **Solana Devnet Program ID:** [`3LPrRgo2DqCa7BC3aBBn37QRMHURofcpY2svJ2H5LUWB`](https://explorer.solana.com/address/3LPrRgo2DqCa7BC3aBBn37QRMHURofcpY2svJ2H5LUWB?cluster=devnet)
 - **Live On-Chain Proof Transactions (Solana Devnet Explorer):**
   1. **`.env` Key Drain (`$98.00` lost):** [`2NTrVYFY…Kz3cLUA`](https://explorer.solana.com/tx/2NTrVYFYuYCH7mcNmKXj9s759kPXEo4p7ihSmXT5GgcLWGR6xWMjSuRHuKxo4FbRDZBoZX6b5xzM1VeFQKz3cLUA?cluster=devnet)
@@ -14,14 +14,15 @@ Pronounced ***"Zener four-oh-two"***, ZNR402 acts as an on-chain surge limiter: 
 
 [![Solana Devnet](https://img.shields.io/badge/Solana-Devnet-14F195?logo=solana&logoColor=black)](https://explorer.solana.com/address/3LPrRgo2DqCa7BC3aBBn37QRMHURofcpY2svJ2H5LUWB?cluster=devnet)
 [![Anchor 0.30](https://img.shields.io/badge/Anchor-0.30.1-663399)](./anchor/programs/znr402/src/lib.rs)
-[![MCP SDK](https://img.shields.io/badge/MCP-Stdio%20%2B%20TypeScript%20SDK-00C2FF)](./packages/znr402-mcp)
+[![npm @znr402/mcp](https://img.shields.io/npm/v/@znr402/mcp?label=%40znr402%2Fmcp&color=00C2FF)](https://www.npmjs.com/package/@znr402/mcp)
 
-| On-Chain Artifact (Solana Devnet) | Address / Path |
+| On-Chain & Published Artifact | Address / Path |
 | :--- | :--- |
 | **ZNR402 Program ID** | [`3LPrRgo2DqCa7BC3aBBn37QRMHURofcpY2svJ2H5LUWB`](https://explorer.solana.com/address/3LPrRgo2DqCa7BC3aBBn37QRMHURofcpY2svJ2H5LUWB?cluster=devnet) |
 | **Upgradeable `ProgramData` (Upgraded Slot `527393442`)** | [`8m2L82qCjUKNEt1GK1kbpHBrVKG9pfERAufzZWmFYvBY`](https://explorer.solana.com/address/8m2L82qCjUKNEt1GK1kbpHBrVKG9pfERAufzZWmFYvBY?cluster=devnet) |
 | **Devnet `dUSDC` SPL Mint (`6` decimals, Web Faucet)** | [`2FeMKya1ntr2SSYr3ZwcJesmCfsmNkr1GW4XVgF8RJnd`](https://explorer.solana.com/address/2FeMKya1ntr2SSYr3ZwcJesmCfsmNkr1GW4XVgF8RJnd?cluster=devnet) |
 | **Default Demo `x402` Merchant Wallet** | [`6EFqiHq4Wk9PncPHYvrktv6WuwReaSA8vFqQDAYPNnAn`](https://explorer.solana.com/address/6EFqiHq4Wk9PncPHYvrktv6WuwReaSA8vFqQDAYPNnAn?cluster=devnet) |
+| **Published MCP Server & SDK (`npm`)** | [`@znr402/mcp`](https://www.npmjs.com/package/@znr402/mcp) · [`packages/znr402-mcp`](./packages/znr402-mcp) |
 | **Exported Anchor IDL & Types** | [`anchor/idl/znr402.json`](./anchor/idl/znr402.json) · [`anchor/idl/znr402.ts`](./anchor/idl/znr402.ts) |
 
 ---
@@ -143,14 +144,14 @@ ZNR402 integrates **`@pollar/react`** and **`@pollar/solana-wallet-standard-adap
 
 ## 5. MCP Server & TypeScript SDK (`@znr402/mcp`)
 
-Any MCP-compatible agent client can adopt PDA vault security via [`packages/znr402-mcp`](./packages/znr402-mcp) (build once with `pnpm --filter @znr402/mcp build`):
+Any MCP-compatible agent client (Claude Desktop, Cursor, custom runtimes) can adopt PDA vault security in one step via [`@znr402/mcp`](https://www.npmjs.com/package/@znr402/mcp) (or from local build `./packages/znr402-mcp/dist/cli.js`):
 
 ```json
 {
   "mcpServers": {
     "znr402": {
-      "command": "node",
-      "args": ["/absolute/path/to/znr402/packages/znr402-mcp/dist/cli.js"],
+      "command": "npx",
+      "args": ["-y", "@znr402/mcp"],
       "env": {
         "SOLANA_RPC_URL": "https://api.devnet.solana.com",
         "ZNR402_PROGRAM_ID": "3LPrRgo2DqCa7BC3aBBn37QRMHURofcpY2svJ2H5LUWB",

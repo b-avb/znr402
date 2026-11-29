@@ -3,6 +3,15 @@
   "version": "0.1.0",
   "description": "ZNR402 x402 CPI TypeScript SDK and Model Context Protocol (MCP) stdio server for Solana PDA vaults.",
   "license": "MIT",
+  "homepage": "https://znr402.vercel.app",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/b-avb/znr402.git",
+    "directory": "packages/znr402-mcp"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
