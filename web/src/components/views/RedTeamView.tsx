@@ -1,6 +1,7 @@
 "use client";
 
 import { ArrowUpRight, Check, Copy, KeyRound, Mic } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import type { WorkspaceSection } from "@/components/layout/AppSidebar";
 import { QuarantineQueueList } from "@/components/redteam/QuarantineQueueList";
@@ -483,8 +484,15 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
               : `${vaultDusdcFormatted} dUSDC`}
           </div>
 
-          <div className="mt-0.5 font-mono text-[11.5px] text-zinc-500">
-            {rt.twinDuel.remainingSuffix(vaultDusdcFormatted)}
+          <div className="mt-0.5 flex flex-wrap items-center justify-between gap-2 font-mono text-[11.5px] text-zinc-500">
+            <span>{rt.twinDuel.remainingSuffix(vaultDusdcFormatted)}</span>
+            <Link
+              href="/attack?stage=1"
+              className="inline-flex items-center gap-1 text-zinc-400 transition-colors hover:text-zinc-100"
+            >
+              <span>{m.crowdArena.openArenaCta}</span>
+              <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+            </Link>
           </div>
         </div>
       </div>

@@ -1,4 +1,15 @@
-import { DEFAULT_LOCALE, getMessages, type Locale } from "@/i18n";
+import type { Locale } from "@/i18n";
+import { enMessages } from "@/i18n/locales/en";
+import { esMessages } from "@/i18n/locales/es";
+import { ptMessages } from "@/i18n/locales/pt";
+
+const ANCHOR_ERRORS_BY_LOCALE: Readonly<
+  Record<Locale, Readonly<Record<number, string>>>
+> = {
+  en: enMessages.anchorErrors,
+  es: esMessages.anchorErrors,
+  pt: ptMessages.anchorErrors,
+};
 
 const AEGIS_ERROR_NAMES: Readonly<Record<number, string>> = {
   6000: "InvalidVaultName",
@@ -36,11 +47,11 @@ const AEGIS_ERROR_NAMES: Readonly<Record<number, string>> = {
   6032: "MissingTokenMint",
 };
 
-const AEGIS_ERROR_MESSAGES = getMessages("en").anchorErrors;
+const AEGIS_ERROR_MESSAGES = enMessages.anchorErrors;
 
 export function formatBlockchainError(
   err: unknown,
-  locale: Locale = DEFAULT_LOCALE,
+  locale: Locale = "en",
 ): string {
   const raw = err instanceof Error ? err.message : String(err);
   const hexCodeMatch = /custom program error:\s*0x([0-9a-fA-F]+)/i.exec(raw);
@@ -56,7 +67,7 @@ export function formatBlockchainError(
         : null;
 
   if (code !== null && code >= 6000) {
-    const mapped = getMessages(locale).anchorErrors[code];
+    const mapped = ANCHOR_ERRORS_BY_LOCALE[locale][code];
     if (mapped) {
       return mapped;
     }

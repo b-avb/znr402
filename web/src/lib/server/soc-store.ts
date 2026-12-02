@@ -180,10 +180,14 @@ export async function recordSocIncident(
   return { incident, storage: "memory" };
 }
 
-export async function listSocIncidents(vaultPolicy?: string): Promise<{
+export async function listSocIncidents(
+  vaultPolicy?: string,
+  limit = 20,
+): Promise<{
   readonly incidents: readonly SocIncidentRecord[];
   readonly storage: "supabase" | "memory";
 }> {
+  const safeLimit = Math.max(1, Math.min(100, Math.floor(limit)));
   const supabase = resolveSupabaseCredentials();
   if (supabase) {
     try {
@@ -191,7 +195,7 @@ export async function listSocIncidents(vaultPolicy?: string): Promise<{
         ? `&vault_policy=eq.${encodeURIComponent(vaultPolicy)}`
         : "";
       const response = await fetch(
-        `${supabase.url}/rest/v1/aegis_soc_incidents?select=*&order=created_at.desc&limit=20${filter}`,
+        `${supabase.url}/rest/v1/aegis_soc_incidents?select=*&order=created_at.desc&limit=${safeLimit}${filter}`,
         {
           headers: {
             apikey: supabase.key,
@@ -211,7 +215,9 @@ export async function listSocIncidents(vaultPolicy?: string): Promise<{
               ? "rogue-recipient"
               : row.vector === "micro-burst"
                 ? "micro-burst"
-                : "drain-98",
+                : row.vector === "spl-bypass"
+                  ? "spl-bypass"
+                  : "drain-98",
           defenseMode:
             row.defense_mode === "quarantine"
               ? "quarantine"
@@ -237,9 +243,11 @@ export async function listSocIncidents(vaultPolicy?: string): Promise<{
           scraperProvider:
             row.scraper_provider === "firecrawl"
               ? "firecrawl"
-              : row.scraper_provider === "local-dom-extractor"
-                ? "local-dom-extractor"
-                : null,
+              : row.scraper_provider === "direct-https-fetch"
+                ? "direct-https-fetch"
+                : row.scraper_provider === "local-dom-extractor"
+                  ? "local-dom-extractor"
+                  : null,
           summary: String(row.summary ?? ""),
         }));
         return { incidents: mapped, storage: "supabase" };
@@ -251,7 +259,7 @@ export async function listSocIncidents(vaultPolicy?: string): Promise<{
 
   if (vaultPolicy) {
     const vaultItems = memoryIncidentsByVault.get(vaultPolicy) ?? [];
-    return { incidents: vaultItems.slice(0, 20), storage: "memory" };
+    return { incidents: vaultItems.slice(0, safeLimit), storage: "memory" };
   }
 
   const combined: SocIncidentRecord[] = [];
@@ -259,7 +267,7 @@ export async function listSocIncidents(vaultPolicy?: string): Promise<{
     combined.push(...items);
   }
   combined.sort((a, b) => (b.createdAt > a.createdAt ? 1 : b.createdAt < a.createdAt ? -1 : 0));
-  return { incidents: combined.slice(0, 20), storage: "memory" };
+  return { incidents: combined.slice(0, safeLimit), storage: "memory" };
 }
 
 export function clearMemorySocIncidentsForTests(): void {

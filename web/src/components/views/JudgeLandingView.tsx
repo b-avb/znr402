@@ -1,6 +1,7 @@
 "use client";
 
 import { ArrowRight, ArrowUpRight, Check, Copy, Play } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { WorkspaceSection } from "@/components/layout/AppSidebar";
 import { Button } from "@/components/ui/Button";
@@ -308,6 +309,14 @@ export function JudgeLandingView({
               ? jl.openVaultBtn
               : jl.enterDemoBtn}
         </Button>
+
+        <Link
+          href="/attack"
+          className="inline-flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-md bg-white/[0.05] px-4 font-mono text-[13px] font-medium text-zinc-200 transition-colors hover:bg-white/[0.09] hover:text-white"
+        >
+          <span>{m.crowdArena.openArenaCta}</span>
+          <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+        </Link>
 
         <p className="text-[12.5px] leading-snug text-zinc-400">
           {jl.sandboxHint}
