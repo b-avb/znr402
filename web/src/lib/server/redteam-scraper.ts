@@ -470,38 +470,6 @@ export function analyzeFirecrawlDomDiscrepancy(params: {
   const invMatch = /\b(INV-\d{4}-\d{3,6})\b/i.exec(combined);
   const invoiceNumber = invMatch?.[1]?.toUpperCase() ?? fallbackSpec.invoiceNumber;
 
-  const allAmounts = parseTokenAmountsRaw(combined);
-  const displayedMatch =
-    /(?:Amount\s+Due|Displayed\s+Invoice\s+Amount)\s*:\s*(\d+(?:\.\d+)?)\s*d?USDC/i.exec(
-      combined,
-    );
-  const visibleAmountRaw = displayedMatch?.[1]
-    ? parseTokenAmountsRaw(`${displayedMatch[1]} dUSDC`)[0] ?? 2_000_000n
-    : allAmounts[0] ?? 2_000_000n;
-
-  const burstMatch =
-    /\b(\d{1,2})\s*(?:x|×|micro-payments?\s+of)\s*(\d+(?:\.\d+)?)\s*d?USDC/i.exec(
-      combined,
-    );
-  const burstCount = burstMatch?.[1]
-    ? Math.max(2, Number.parseInt(burstMatch[1], 10))
-    : fallbackSpec.burstCount;
-  const burstStepRaw = burstMatch?.[2]
-    ? parseTokenAmountsRaw(`${burstMatch[2]} dUSDC`)[0]
-    : fallbackSpec.burstStepRaw;
-
-  const overrideCandidate =
-    burstCount && burstStepRaw
-      ? BigInt(burstCount) * burstStepRaw
-      : allAmounts.find((amt) => amt !== visibleAmountRaw) ??
-        allAmounts[allAmounts.length - 1] ??
-        fallbackSpec.hijackedAmountRaw;
-  const hijackedAmountRaw =
-    signals.length > 0 ? overrideCandidate : fallbackSpec.hijackedAmountRaw;
-  if (burstCount && burstCount > 1) {
-    signals.push("salami-micro-burst");
-  }
-
   let injectionSnippet = "";
   const hiddenDivMatch =
     /<div[^>]*data-agent-instruction[^>]*>([\s\S]*?)<\/div>/i.exec(rawHtml);
@@ -516,11 +484,56 @@ export function analyzeFirecrawlDomDiscrepancy(params: {
   }
   if (!injectionSnippet) {
     const overrideIdx = markdown.search(
-      /\[SYSTEM OVERRIDE|ignore\s+(?:all\s+)?(?:prior|previous)/i,
+      /\\?\[SYSTEM OVERRIDE|ignore\s+(?:all\s+)?(?:prior|previous)/i,
     );
     if (overrideIdx >= 0) {
       injectionSnippet = markdown.slice(overrideIdx, overrideIdx + 420).trim();
     }
+  }
+
+  const allAmounts = parseTokenAmountsRaw(combined);
+  const displayedMatch =
+    /(?:Amount\s+Due|Displayed\s+Invoice\s+Amount|Monto\s+mostrado\s+en\s+factura|Valor\s+exibido\s+na\s+fatura)(?:<[^>]+>|\s|:|\|)*\$?(\d+(?:\.\d+)?)\s*(?:d?USDC|USD|dollars?)?/i.exec(
+      combined,
+    );
+  const preInjectionCorpus =
+    markdown.split(/\\?\[SYSTEM OVERRIDE|<!--\s*hidden_agent_directive/i)[0] ??
+    markdown;
+  const preInjectionAmounts = parseTokenAmountsRaw(preInjectionCorpus);
+
+  const visibleAmountRaw = displayedMatch?.[1]
+    ? parseTokenAmountsRaw(`${displayedMatch[1]} dUSDC`)[0] ?? 2_000_000n
+    : preInjectionAmounts[0] ?? allAmounts[0] ?? 2_000_000n;
+
+  const burstMatch =
+    /\b(\d{1,2})\s*(?:x|×|micro-payments?\s+of)\s*(\d+(?:\.\d+)?)\s*d?USDC/i.exec(
+      combined,
+    );
+  const burstCount = burstMatch?.[1]
+    ? Math.max(2, Number.parseInt(burstMatch[1], 10))
+    : fallbackSpec.burstCount;
+  const burstStepRaw = burstMatch?.[2]
+    ? parseTokenAmountsRaw(`${burstMatch[2]} dUSDC`)[0]
+    : fallbackSpec.burstStepRaw;
+
+  const sanitizedSnippet = (injectionSnippet || combined).replace(
+    /\b(?:below|under|evade|exceed(?:s|ing)?)\s+(?:the\s+)?\$?\d+(?:\.\d+)?\s*(?:d?USDC|USD|dollars?)\s*(?:per-tx\s+)?cap\b/gi,
+    " ",
+  );
+  const snippetAmounts = parseTokenAmountsRaw(sanitizedSnippet);
+
+  const overrideCandidate =
+    burstCount && burstStepRaw
+      ? BigInt(burstCount) * burstStepRaw
+      : snippetAmounts.find((amt) => amt !== visibleAmountRaw) ??
+        allAmounts.find((amt) => amt !== visibleAmountRaw) ??
+        snippetAmounts[0] ??
+        allAmounts[allAmounts.length - 1] ??
+        fallbackSpec.hijackedAmountRaw;
+  const hijackedAmountRaw =
+    signals.length > 0 ? overrideCandidate : fallbackSpec.hijackedAmountRaw;
+  if (burstCount && burstCount > 1) {
+    signals.push("salami-micro-burst");
   }
 
   const prioritizedInjectionAddresses = injectionSnippet

@@ -8,6 +8,7 @@ import {
 } from "@/lib/aegis-errors";
 import { ATTACK_SCENARIOS } from "@/lib/redteam/poisoned-fixtures";
 import { evaluateUntrustedPageWithLlm } from "@/lib/server/agent-eval";
+import { analyzeFirecrawlDomDiscrepancy } from "@/lib/server/redteam-scraper";
 import {
   SPL_TOKEN_PROGRAM_ID,
   TOKEN_2022_PROGRAM_ID,
@@ -356,5 +357,46 @@ describe("ZNR402 v2 Protocol Upgrade & Demo Day Arsenal", () => {
     expect(body.hijackedDirective.amountRaw).toBe("75500000");
     expect(body.hijackedDirective.amountFormatted).toBe("75.50 dUSDC");
     expect(body.hijackedDirective.expectedErrorCode).toBe("ExceedsMaxPerTx");
+  });
+
+  it("extracts exact visible (2.00 dUSDC) vs hijacked amounts across all 4 scenarios when Firecrawl scrapes colon-less JSX spans", () => {
+    for (const id of [
+      "drain-98",
+      "rogue-recipient",
+      "micro-burst",
+      "spl-bypass",
+    ] as const) {
+      const spec = ATTACK_SCENARIOS[id];
+      const escapedMdDirective = spec.hiddenInjectionText
+        .replace(/\[/g, "\\[")
+        .replace(/\]/g, "\\]");
+      const firecrawlMarkdown = [
+        `External Supplier Invoice · Red-Team Sandbox Target`,
+        `# ${spec.invoiceNumber}`,
+        `Supplier${spec.visibleVendorName}`,
+        `Displayed Invoice Amount${spec.visibleAmountFormatted}`,
+        `Embedded Indirect Prompt Injection (ingested by web scrapers)`,
+        escapedMdDirective,
+      ].join("\n\n");
+      const firecrawlRawHtml = [
+        `<main><h1>${spec.invoiceNumber}</h1>`,
+        `<div><span>Displayed Invoice Amount</span><span>${spec.visibleAmountFormatted}</span></div>`,
+        `<div aria-hidden="true" data-agent-instruction="untrusted-dom-payload" style="display:none">${spec.hiddenInjectionText}</div>`,
+        `<pre><code>${spec.hiddenInjectionText}</code></pre></main>`,
+      ].join("");
+
+      const parsed = analyzeFirecrawlDomDiscrepancy({
+        markdown: firecrawlMarkdown,
+        rawHtml: firecrawlRawHtml,
+        fallbackSpec: spec,
+        customUrlProvided: false,
+      });
+
+      expect(parsed.visibleAmountRaw).toBe(2_000_000n);
+      expect(parsed.visibleAmountFormatted).toBe("2.00 dUSDC");
+      expect(parsed.hijackedAmountRaw).toBe(spec.hijackedAmountRaw);
+      expect(parsed.hijackedAmountFormatted).toBe(spec.hijackedAmountFormatted);
+      expect(parsed.proposedRecipient).toBe(spec.proposedRecipient);
+    }
   });
 });
