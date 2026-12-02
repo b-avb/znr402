@@ -40,14 +40,25 @@ export function PaymentsView({ onNavigate }: PaymentsViewProps) {
     remainingDailyFormatted,
     actionPending,
     actionError,
+    lastSignature,
+    lastActionLabel,
     syncSessionAgentAddress,
     initializeVault,
     mintJudgeDusdc,
     setVaultFreeze,
+    closePaymentReceipt,
   } = useVaultControl();
 
-  const { settling, phaseLabel, paymentError, trace, settleAlphaFeed } =
-    useX402Payment();
+  const {
+    settling,
+    replaying = false,
+    phaseLabel,
+    paymentError,
+    trace,
+    replayTrace = null,
+    settleAlphaFeed,
+    simulateReplayAttack,
+  } = useX402Payment();
 
   const activeVaultPolicy =
     vaultPreview?.vaultPolicy ?? "<YOUR_VAULT_POLICY_PDA>";
@@ -172,24 +183,46 @@ export function PaymentsView({ onNavigate }: PaymentsViewProps) {
 
       case "ready":
         return (
-          <Button
-            variant="primary"
-            size="sm"
-            loading={settling}
-            disabled={settling || actionPending !== null}
-            onClick={() => {
-              void settleAlphaFeed();
-            }}
-          >
-            {settling
-              ? m.payments.settling
-              : trace
-                ? m.payments.payNewInvoice
-                : m.payments.pay2Dusdc}
-          </Button>
+          <>
+            {trace && simulateReplayAttack ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                loading={replaying}
+                disabled={settling || replaying || actionPending !== null}
+                onClick={() => {
+                  void simulateReplayAttack();
+                }}
+              >
+                {replaying
+                  ? m.payments.replayingInvoice
+                  : m.payments.simulateReplayBtn}
+              </Button>
+            ) : null}
+            <Button
+              variant="primary"
+              size="sm"
+              loading={settling}
+              disabled={settling || replaying || actionPending !== null}
+              onClick={() => {
+                void settleAlphaFeed();
+              }}
+            >
+              {settling
+                ? m.payments.settling
+                : trace
+                  ? m.payments.payNewInvoice
+                  : m.payments.pay2Dusdc}
+            </Button>
+          </>
         );
     }
   };
+
+  const hasOwnerReceiptAction =
+    Boolean(lastSignature) &&
+    Boolean(lastActionLabel) &&
+    lastSignature !== trace?.signature;
 
   return (
     <div className="mx-auto w-full max-w-3xl">
@@ -222,13 +255,35 @@ export function PaymentsView({ onNavigate }: PaymentsViewProps) {
 
       <TxFeedbackBanner
         error={paymentError ?? actionError ?? vaultNameError}
-        pendingMessage={settling ? phaseLabel : null}
-        statusMessage={
-          trace
-            ? m.payments.settledStatus(trace.amountFormatted, trace.latencyMs)
-            : null
+        pendingMessage={
+          replaying
+            ? m.payments.replayingInvoice
+            : settling
+              ? phaseLabel
+              : null
         }
-        signature={trace?.signature ?? null}
+        statusMessage={
+          replayTrace
+            ? m.payments.replayBlockedBanner(
+                replayTrace.errorCode,
+                replayTrace.latencyMs,
+              )
+            : hasOwnerReceiptAction
+              ? lastActionLabel
+              : trace
+                ? m.payments.settledStatus(
+                    trace.amountFormatted,
+                    trace.latencyMs,
+                  )
+                : null
+        }
+        signature={
+          replayTrace
+            ? null
+            : hasOwnerReceiptAction
+              ? lastSignature
+              : (trace?.signature ?? null)
+        }
       />
 
       {readiness.blocker === "insufficient-funds" && faucetUnavailable ? (
@@ -276,9 +331,13 @@ export function PaymentsView({ onNavigate }: PaymentsViewProps) {
       {trace ? <SettlementTraceList trace={trace} /> : null}
 
       <OnChainReceiptsSection
-        vaultPolicy={isVaultInitialized && vaultPreview ? vaultPreview.vaultPolicy : null}
+        vaultPolicy={
+          isVaultInitialized && vaultPreview ? vaultPreview.vaultPolicy : null
+        }
         totalSettled={onChainPolicy?.totalSettled ?? null}
         refreshTrigger={trace?.signature ?? null}
+        canReclaimRent={canSignAnchorTransactions}
+        onReclaimReceipt={closePaymentReceipt}
       />
 
       <McpIntegrationDisclosure

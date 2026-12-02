@@ -308,7 +308,7 @@ export function decodeQuarantineRequestAccount(
 export const SPL_TOKEN_ACCOUNT_BYTES = 165;
 
 export function decodeSplTokenAccount(raw: Uint8Array): DecodedSplTokenAccount {
-  if (raw.byteLength !== SPL_TOKEN_ACCOUNT_BYTES) {
+  if (raw.byteLength < SPL_TOKEN_ACCOUNT_BYTES) {
     throw new Error(
       `Invalid SPL TokenAccount byte length (${raw.byteLength}; expected 165).`,
     );
@@ -338,7 +338,8 @@ export function computeRemainingDailyBudget(
     : 0n;
 }
 
-export const WHITELIST_ENTRY_SPACE = 8 + 32 + 32 + 8 + 1;
+export const WHITELIST_ENTRY_LEGACY_SPACE = 8 + 32 + 32 + 8 + 1;
+export const WHITELIST_ENTRY_SPACE = WHITELIST_ENTRY_LEGACY_SPACE + 8;
 export const WHITELIST_ENTRY_DISCRIMINATOR = new Uint8Array([
   51, 70, 173, 81, 219, 192, 234, 62,
 ]);
@@ -351,12 +352,13 @@ export interface DecodedWhitelistEntry {
   readonly recipient: PublicKey;
   readonly addedAt: bigint;
   readonly bump: number;
+  readonly maxPerTx: bigint;
 }
 
 export function decodeWhitelistEntryAccount(
   raw: Uint8Array,
 ): DecodedWhitelistEntry {
-  if (raw.byteLength < WHITELIST_ENTRY_SPACE) {
+  if (raw.byteLength < WHITELIST_ENTRY_LEGACY_SPACE) {
     throw new Error("Account data is too short to be a WhitelistEntry.");
   }
   assertDiscriminator(raw, WHITELIST_ENTRY_DISCRIMINATOR, "WhitelistEntry");
@@ -364,10 +366,13 @@ export function decodeWhitelistEntryAccount(
   const recipient = readPubkey(raw, 40);
   const addedAt = readI64LE(raw, 72);
   const bump = raw[80]!;
+  const maxPerTx =
+    raw.byteLength >= WHITELIST_ENTRY_SPACE ? readU64LE(raw, 81) : 0n;
   return {
     vaultPolicy,
     recipient,
     addedAt,
     bump,
+    maxPerTx,
   };
 }

@@ -5,8 +5,8 @@
   "type": "module",
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "tsc -p tsconfig.json && node --test dist/suites/*.test.js",
-    "test:single": "node --test"
+    "test": "tsc -p tsconfig.json && node --test --test-force-exit dist/suites/*.test.js",
+    "test:single": "node --test --test-force-exit"
   },
   "devDependencies": {
     "@coral-xyz/anchor": "^0.30.1",

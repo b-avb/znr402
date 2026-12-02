@@ -57,8 +57,8 @@ pub mod znr402 {
         instructions::manage_vault::set_freeze_handler(ctx, is_frozen)
     }
 
-    pub fn execute_x402_payment(
-        ctx: Context<ExecuteX402Payment>,
+    pub fn execute_x402_payment<'info>(
+        ctx: Context<'_, '_, 'info, 'info, ExecuteX402Payment<'info>>,
         amount: u64,
         invoice_hash: [u8; 32],
         resource_uri: String,
@@ -76,20 +76,31 @@ pub mod znr402 {
         instructions::create_quarantine::handler(ctx, request_id, amount, invoice_hash, reason)
     }
 
-    pub fn resolve_quarantine(
-        ctx: Context<ResolveQuarantine>,
+    pub fn resolve_quarantine<'info>(
+        ctx: Context<'_, '_, 'info, 'info, ResolveQuarantine<'info>>,
         approve: bool,
         freeze_agent_on_reject: bool,
     ) -> Result<()> {
         instructions::resolve_quarantine::handler(ctx, approve, freeze_agent_on_reject)
     }
 
-    pub fn withdraw_owner(ctx: Context<WithdrawOwner>, amount: u64) -> Result<()> {
+    pub fn withdraw_owner<'info>(
+        ctx: Context<'_, '_, 'info, 'info, WithdrawOwner<'info>>,
+        amount: u64,
+    ) -> Result<()> {
         instructions::withdraw_owner::handler(ctx, amount)
     }
 
     pub fn add_whitelist_entry(ctx: Context<AddWhitelistEntry>, recipient: Pubkey) -> Result<()> {
         instructions::whitelist::add_handler(ctx, recipient)
+    }
+
+    pub fn upsert_whitelist_cap(
+        ctx: Context<UpsertWhitelistCap>,
+        recipient: Pubkey,
+        max_per_tx: u64,
+    ) -> Result<()> {
+        instructions::whitelist::upsert_cap_handler(ctx, recipient, max_per_tx)
     }
 
     pub fn remove_whitelist_entry(ctx: Context<RemoveWhitelistEntry>) -> Result<()> {
@@ -99,4 +110,13 @@ pub mod znr402 {
     pub fn close_quarantine(ctx: Context<CloseQuarantine>) -> Result<()> {
         instructions::close_quarantine::handler(ctx)
     }
+
+    pub fn close_payment_receipt(ctx: Context<ClosePaymentReceipt>) -> Result<()> {
+        instructions::close_payment_receipt::handler(ctx)
+    }
+
+    pub fn reset_daily_window(ctx: Context<OwnerManageVault>) -> Result<()> {
+        instructions::manage_vault::reset_daily_window_handler(ctx)
+    }
 }
+

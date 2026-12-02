@@ -12,6 +12,7 @@ import {
 } from "@solana/web3.js";
 import {
   SPL_TOKEN_PROGRAM_ID,
+  TOKEN_2022_PROGRAM_ID,
   assertU64,
   writeU32LE,
   writeU64LE,
@@ -24,6 +25,15 @@ const IX_UPDATE_POLICY = new Uint8Array([212, 245, 246, 7, 163, 151, 18, 57]);
 const IX_SET_FREEZE = new Uint8Array([202, 80, 109, 208, 130, 144, 26, 233]);
 const IX_WITHDRAW_OWNER = new Uint8Array([
   229, 130, 29, 107, 229, 152, 167, 190,
+]);
+const IX_RESET_DAILY_WINDOW = new Uint8Array([
+  72, 25, 60, 144, 31, 67, 66, 106,
+]);
+const IX_CLOSE_PAYMENT_RECEIPT = new Uint8Array([
+  192, 42, 180, 252, 51, 166, 11, 158,
+]);
+const IX_UPSERT_WHITELIST_CAP = new Uint8Array([
+  87, 176, 112, 212, 38, 58, 222, 56,
 ]);
 
 function validatePolicyArgs(params: {
@@ -160,6 +170,29 @@ export function encodeWithdrawOwnerData(amount: bigint): Uint8Array {
   return out;
 }
 
+export function encodeResetDailyWindowData(): Uint8Array {
+  return new Uint8Array(IX_RESET_DAILY_WINDOW);
+}
+
+export function encodeClosePaymentReceiptData(): Uint8Array {
+  return new Uint8Array(IX_CLOSE_PAYMENT_RECEIPT);
+}
+
+export function encodeUpsertWhitelistCapData(params: {
+  recipient: PublicKey;
+  maxPerTx: bigint;
+}): Uint8Array {
+  if (params.recipient.equals(PublicKey.default)) {
+    throw new Error("Allowlist cannot include the default zero address.");
+  }
+  assertU64(params.maxPerTx, "maxPerTx");
+  const out = new Uint8Array(8 + 32 + 8);
+  out.set(IX_UPSERT_WHITELIST_CAP, 0);
+  out.set(params.recipient.toBytes(), 8);
+  writeU64LE(out, 40, params.maxPerTx);
+  return out;
+}
+
 export function buildInitializeVaultInstruction(params: {
   owner: PublicKey;
   tokenMint: PublicKey;
@@ -168,9 +201,11 @@ export function buildInitializeVaultInstruction(params: {
   maxPerTx: bigint;
   dailyCap: bigint;
   initialWhitelist: readonly PublicKey[];
+  tokenProgramId?: PublicKey;
   programId?: PublicKey;
 }): TransactionInstruction {
   const programId = params.programId ?? AEGIS402_PROGRAM_ID;
+  const tokenProgramId = params.tokenProgramId ?? SPL_TOKEN_PROGRAM_ID;
   const derived = deriveVaultAddresses(
     params.owner,
     params.vaultName,
@@ -192,7 +227,7 @@ export function buildInitializeVaultInstruction(params: {
       { pubkey: derived.vaultPolicy, isSigner: false, isWritable: true },
       { pubkey: derived.vaultAuthority, isSigner: false, isWritable: false },
       { pubkey: derived.vaultTokenAccount, isSigner: false, isWritable: true },
-      { pubkey: SPL_TOKEN_PROGRAM_ID, isSigner: false, isWritable: false },
+      { pubkey: tokenProgramId, isSigner: false, isWritable: false },
       { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
       { pubkey: SYSVAR_RENT_PUBKEY, isSigner: false, isWritable: false },
     ],
@@ -244,13 +279,9 @@ export function buildSetFreezeInstruction(params: {
   });
 }
 
-export function buildWithdrawOwnerInstruction(params: {
+export function buildResetDailyWindowInstruction(params: {
   owner: PublicKey;
   vaultPolicy: PublicKey;
-  vaultAuthority: PublicKey;
-  vaultTokenAccount: PublicKey;
-  ownerTokenAccount: PublicKey;
-  amount: bigint;
   programId?: PublicKey;
 }): TransactionInstruction {
   const programId = params.programId ?? AEGIS402_PROGRAM_ID;
@@ -258,12 +289,61 @@ export function buildWithdrawOwnerInstruction(params: {
     programId,
     keys: [
       { pubkey: params.owner, isSigner: true, isWritable: false },
-      { pubkey: params.vaultPolicy, isSigner: false, isWritable: false },
-      { pubkey: params.vaultAuthority, isSigner: false, isWritable: false },
-      { pubkey: params.vaultTokenAccount, isSigner: false, isWritable: true },
-      { pubkey: params.ownerTokenAccount, isSigner: false, isWritable: true },
-      { pubkey: SPL_TOKEN_PROGRAM_ID, isSigner: false, isWritable: false },
+      { pubkey: params.vaultPolicy, isSigner: false, isWritable: true },
     ],
+    data: Buffer.from(encodeResetDailyWindowData()),
+  });
+}
+
+export function buildClosePaymentReceiptInstruction(params: {
+  owner: PublicKey;
+  vaultPolicy: PublicKey;
+  paymentReceipt: PublicKey;
+  programId?: PublicKey;
+}): TransactionInstruction {
+  const programId = params.programId ?? AEGIS402_PROGRAM_ID;
+  return new TransactionInstruction({
+    programId,
+    keys: [
+      { pubkey: params.owner, isSigner: true, isWritable: true },
+      { pubkey: params.vaultPolicy, isSigner: false, isWritable: false },
+      { pubkey: params.paymentReceipt, isSigner: false, isWritable: true },
+    ],
+    data: Buffer.from(encodeClosePaymentReceiptData()),
+  });
+}
+
+export function buildWithdrawOwnerInstruction(params: {
+  owner: PublicKey;
+  vaultPolicy: PublicKey;
+  vaultAuthority: PublicKey;
+  vaultTokenAccount: PublicKey;
+  ownerTokenAccount: PublicKey;
+  amount: bigint;
+  tokenProgramId?: PublicKey;
+  tokenMint?: PublicKey;
+  programId?: PublicKey;
+}): TransactionInstruction {
+  const programId = params.programId ?? AEGIS402_PROGRAM_ID;
+  const tokenProgramId = params.tokenProgramId ?? SPL_TOKEN_PROGRAM_ID;
+  const keys = [
+    { pubkey: params.owner, isSigner: true, isWritable: false },
+    { pubkey: params.vaultPolicy, isSigner: false, isWritable: false },
+    { pubkey: params.vaultAuthority, isSigner: false, isWritable: false },
+    { pubkey: params.vaultTokenAccount, isSigner: false, isWritable: true },
+    { pubkey: params.ownerTokenAccount, isSigner: false, isWritable: true },
+    { pubkey: tokenProgramId, isSigner: false, isWritable: false },
+  ];
+  if (tokenProgramId.equals(TOKEN_2022_PROGRAM_ID) && params.tokenMint) {
+    keys.push({
+      pubkey: params.tokenMint,
+      isSigner: false,
+      isWritable: false,
+    });
+  }
+  return new TransactionInstruction({
+    programId,
+    keys,
     data: Buffer.from(encodeWithdrawOwnerData(params.amount)),
   });
 }
@@ -306,6 +386,32 @@ export function buildAddWhitelistEntryInstruction(params: {
       { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
     ],
     data: Buffer.from(encodeAddWhitelistEntryData(params.recipient)),
+  });
+}
+
+export function buildUpsertWhitelistCapInstruction(params: {
+  owner: PublicKey;
+  vaultPolicy: PublicKey;
+  whitelistEntry: PublicKey;
+  recipient: PublicKey;
+  maxPerTx: bigint;
+  programId?: PublicKey;
+}): TransactionInstruction {
+  const programId = params.programId ?? AEGIS402_PROGRAM_ID;
+  return new TransactionInstruction({
+    programId,
+    keys: [
+      { pubkey: params.owner, isSigner: true, isWritable: true },
+      { pubkey: params.vaultPolicy, isSigner: false, isWritable: true },
+      { pubkey: params.whitelistEntry, isSigner: false, isWritable: true },
+      { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+    ],
+    data: Buffer.from(
+      encodeUpsertWhitelistCapData({
+        recipient: params.recipient,
+        maxPerTx: params.maxPerTx,
+      }),
+    ),
   });
 }
 

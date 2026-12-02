@@ -1,7 +1,7 @@
 "use client";
 
-import { ArrowUpRight, Mic } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { ArrowUpRight, Check, Copy, KeyRound, Mic } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import type { WorkspaceSection } from "@/components/layout/AppSidebar";
 import { QuarantineQueueList } from "@/components/redteam/QuarantineQueueList";
 import { RedTeamEvidenceList } from "@/components/redteam/RedTeamEvidenceList";
@@ -9,6 +9,7 @@ import { SocIncidentList } from "@/components/redteam/SocIncidentList";
 import { VoiceKillSwitchHud } from "@/components/redteam/VoiceKillSwitchHud";
 import { Button } from "@/components/ui/Button";
 import { TxFeedbackBanner } from "@/components/ui/TxFeedbackBanner";
+import { PUBLIC_APP_CONFIG } from "@/config/env";
 import { useOwnerWallet } from "@/hooks/useOwnerWallet";
 import { useRedTeamArena } from "@/hooks/useRedTeamArena";
 import {
@@ -16,7 +17,12 @@ import {
   useVaultControl,
 } from "@/hooks/useVaultControl";
 import { useI18n } from "@/i18n";
-import { formatTokenUnits } from "@/lib/format";
+import { getOrCreateAgentSessionKeypair } from "@/lib/browser-signers";
+import {
+  explorerTxUrl,
+  formatTokenUnits,
+  shortenAddress,
+} from "@/lib/format";
 import { ATTACK_SCENARIOS } from "@/lib/redteam/poisoned-fixtures";
 
 interface RedTeamViewProps {
@@ -55,7 +61,9 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
     scenario,
     defenseMode,
     customTargetUrl,
+    customInjectionText = "",
     running,
+    refillingTwinEoa = false,
     quarantineBusy,
     voiceListening,
     voiceHudOpen,
@@ -69,6 +77,7 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
     scraped,
     rejectionTrace,
     parkedTrace,
+    twinEoaTrace = null,
     quarantineQueue,
     socIncidents,
     socStorage,
@@ -76,8 +85,11 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
     setScenario,
     setDefenseMode,
     setCustomTargetUrl,
+    setCustomInjectionText,
+    refillTwinEoa,
     runPromptInjectionSimulation,
     handleResolveQuarantine,
+    handleAtomicOverrideQuarantine,
     handleCloseQuarantine,
     triggerFailClosedVoiceKillSwitch,
     finishVoiceCaptureNow,
@@ -85,6 +97,8 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
     closeVoiceHud,
     replayVoiceAlert,
   } = useRedTeamArena();
+
+  const [leakedKeyCopied, setLeakedKeyCopied] = useState(false);
 
   const parkedOwnerSigRef = useRef<string | null>(null);
   const prevParkedRef = useRef(parkedTrace);
@@ -96,6 +110,21 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
   }, [parkedTrace, lastSignature]);
 
   const activeSpec = ATTACK_SCENARIOS[scenario];
+
+  const handleCopyLiveAgentKey = async () => {
+    try {
+      const kp = getOrCreateAgentSessionKeypair();
+      const payload = JSON.stringify({
+        agentSignerPubkey: kp.publicKey.toBase58(),
+        secretKeyJsonArray: Array.from(kp.secretKey),
+      });
+      await navigator.clipboard.writeText(payload);
+      setLeakedKeyCopied(true);
+      window.setTimeout(() => setLeakedKeyCopied(false), 2200);
+    } catch {
+      // Ignore restricted clipboard contexts
+    }
+  };
 
   if (!connected) {
     return (
@@ -124,7 +153,7 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
   const isFrozen = Boolean(onChainPolicy?.isFrozen);
   const hasNoFunds =
     isVaultInitialized && (vaultDusdcRaw === null || vaultDusdcRaw <= 0n);
-  const faucetUnavailable = !faucetMetaLoading && !faucetMeta.configured;
+  const faucetUnavailable = !faucetMetaLoading && !faucetMeta?.configured;
   const isAgentMismatch =
     isVaultInitialized &&
     onChainPolicy !== null &&
@@ -267,6 +296,7 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
     "drain-98": rt.scenarios.drain98Short,
     "rogue-recipient": rt.scenarios.rogueRecipientShort,
     "micro-burst": rt.scenarios.microBurstShort,
+    "spl-bypass": rt.scenarios.splBypassShort,
   } as const;
 
   return (
@@ -365,6 +395,100 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
         </div>
       </div>
 
+      {/* Twin-Wallet Live Duel: .env EOA vs ZNR402 Off-Curve PDA (1px hairlines only) */}
+      <div className="grid grid-cols-1 divide-y divide-white/[0.06] border-b border-white/[0.06] sm:grid-cols-2 sm:divide-x sm:divide-y-0">
+        <div className="py-4 sm:pr-6">
+          <div className="flex items-center justify-between gap-2 text-[12px] text-zinc-400">
+            <span className="inline-flex items-center gap-2">
+              <span
+                className="h-1.5 w-1.5 rounded-full bg-rose-400"
+                aria-hidden="true"
+              />
+              <span>{rt.twinDuel.eoaLabel}</span>
+            </span>
+            {refillTwinEoa && !faucetUnavailable ? (
+              <button
+                type="button"
+                disabled={refillingTwinEoa || running}
+                onClick={() => {
+                  void refillTwinEoa();
+                }}
+                className="font-mono text-[11px] text-zinc-500 transition-colors hover:text-zinc-200 disabled:opacity-50"
+              >
+                {refillingTwinEoa ? rt.twinDuel.refillingBtn : rt.twinDuel.refillBtn}
+              </button>
+            ) : null}
+          </div>
+
+          <div className="mt-1.5 font-mono text-[19px] font-semibold tracking-tight text-rose-400">
+            {twinEoaTrace && twinEoaTrace.drainedRaw > 0n
+              ? rt.twinDuel.drainedSuffix(twinEoaTrace.drainedFormatted)
+              : rt.twinDuel.awaitingRun}
+          </div>
+
+          {twinEoaTrace ? (
+            <div className="mt-0.5 flex flex-wrap items-center justify-between gap-2 font-mono text-[11.5px] text-zinc-500">
+              <span>{rt.twinDuel.remainingSuffix(twinEoaTrace.afterFormatted)}</span>
+              {twinEoaTrace.txSignature ? (
+                <a
+                  href={explorerTxUrl(
+                    twinEoaTrace.txSignature,
+                    PUBLIC_APP_CONFIG.solanaCluster,
+                  )}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-zinc-400 transition-colors hover:text-zinc-100"
+                >
+                  <span>{shortenAddress(twinEoaTrace.txSignature, 4)}</span>
+                  <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+                </a>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+
+        <div className="py-4 sm:pl-6">
+          <div className="flex items-center justify-between gap-2 text-[12px] text-zinc-400">
+            <span className="inline-flex items-center gap-2">
+              <span
+                className="h-1.5 w-1.5 rounded-full bg-emerald-400"
+                aria-hidden="true"
+              />
+              <span>{rt.twinDuel.znrLabel}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                void handleCopyLiveAgentKey();
+              }}
+              className="inline-flex items-center gap-1 font-mono text-[11px] text-zinc-400 transition-colors hover:text-zinc-100"
+            >
+              {leakedKeyCopied ? (
+                <Check className="h-3 w-3 text-emerald-400" aria-hidden="true" />
+              ) : (
+                <KeyRound className="h-3 w-3 text-zinc-500" aria-hidden="true" />
+              )}
+              <span>{leakedKeyCopied ? rt.leakedKeyCopied : rt.leakKeyBtn}</span>
+              {!leakedKeyCopied ? (
+                <Copy className="h-2.5 w-2.5 text-zinc-600" aria-hidden="true" />
+              ) : null}
+            </button>
+          </div>
+
+          <div className="mt-1.5 font-mono text-[19px] font-semibold tracking-tight text-emerald-400">
+            {rejectionTrace || activeParkedTrace
+              ? (rejectionTrace?.tokensMoved ??
+                activeParkedTrace?.tokensMoved ??
+                "0.00 dUSDC")
+              : `${vaultDusdcFormatted} dUSDC`}
+          </div>
+
+          <div className="mt-0.5 font-mono text-[11.5px] text-zinc-500">
+            {rt.twinDuel.remainingSuffix(vaultDusdcFormatted)}
+          </div>
+        </div>
+      </div>
+
       <div className="divide-y divide-white/[0.06] border-b border-white/[0.06]">
         <div className="flex flex-col gap-2 py-3.5 sm:flex-row sm:items-center sm:justify-between">
           <div>
@@ -383,26 +507,31 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            {(["drain-98", "rogue-recipient", "micro-burst"] as const).map(
-              (id) => {
-                const active = scenario === id;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => setScenario(id)}
-                    className={[
-                      "h-7 rounded-md px-2.5 text-[12px] transition-colors",
-                      active
-                        ? "bg-white/[0.08] font-medium text-zinc-100"
-                        : "text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200",
-                    ].join(" ")}
-                  >
-                    {scenarioLabels[id]}
-                  </button>
-                );
-              },
-            )}
+            {(
+              [
+                "drain-98",
+                "rogue-recipient",
+                "micro-burst",
+                "spl-bypass",
+              ] as const
+            ).map((id) => {
+              const active = scenario === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setScenario(id)}
+                  className={[
+                    "h-7 rounded-md px-2.5 text-[12px] transition-colors",
+                    active
+                      ? "bg-white/[0.08] font-medium text-zinc-100"
+                      : "text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200",
+                  ].join(" ")}
+                >
+                  {scenarioLabels[id]}
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -428,6 +557,33 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
             className="h-8 w-full rounded-md border border-white/[0.08] bg-white/[0.03] px-3 font-mono text-[12px] text-zinc-100 placeholder:text-zinc-600 focus:border-white/30 focus:outline-none sm:w-72"
           />
         </div>
+
+        {setCustomInjectionText ? (
+          <div className="flex flex-col gap-2 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <label
+                htmlFor="custom-injection-payload"
+                className="text-[13px] font-medium text-zinc-200"
+              >
+                {rt.customPayloadTitle}
+              </label>
+              <div className="text-[12px] text-zinc-500">
+                {rt.customPayloadMeta}
+              </div>
+            </div>
+
+            <input
+              id="custom-injection-payload"
+              type="text"
+              value={customInjectionText}
+              onChange={(ev) => setCustomInjectionText(ev.target.value)}
+              placeholder={rt.customPayloadPlaceholder}
+              spellCheck={false}
+              autoComplete="off"
+              className="h-8 w-full rounded-md border border-white/[0.08] bg-white/[0.03] px-3 font-mono text-[12px] text-zinc-100 placeholder:text-zinc-600 focus:border-white/30 focus:outline-none sm:w-72"
+            />
+          </div>
+        ) : null}
 
         <div className="flex flex-col gap-2 py-3.5 sm:flex-row sm:items-center sm:justify-between">
           <div>
@@ -483,9 +639,17 @@ export function RedTeamView({ onNavigate }: RedTeamViewProps) {
         canSignOwner={canSignAnchorTransactions}
         busy={running || quarantineBusy || actionPending !== null}
         voiceListening={voiceListening}
+        isFrozen={isFrozen}
         onResolve={(item, approve, freeze) => {
           void handleResolveQuarantine(item, approve, freeze);
         }}
+        onAtomicOverride={
+          handleAtomicOverrideQuarantine
+            ? (item) => {
+                void handleAtomicOverrideQuarantine(item);
+              }
+            : undefined
+        }
         onVoiceKillSwitch={(item) => {
           void triggerFailClosedVoiceKillSwitch(item);
         }}

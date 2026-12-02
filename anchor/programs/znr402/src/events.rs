@@ -96,3 +96,32 @@ pub struct QuarantineClosed {
     pub timestamp: i64,
 }
 
+#[event]
+pub struct WhitelistCapUpdated {
+    pub vault_policy: Pubkey,
+    pub owner: Pubkey,
+    pub recipient: Pubkey,
+    pub whitelist_entry: Pubkey,
+    pub max_per_tx: u64,
+    pub timestamp: i64,
+}
+
+#[event]
+pub struct PaymentReceiptClosed {
+    pub vault_policy: Pubkey,
+    pub owner: Pubkey,
+    pub receipt: Pubkey,
+    pub invoice_hash: [u8; 32],
+    pub lamports_reclaimed: u64,
+    pub timestamp: i64,
+}
+
+#[event]
+pub struct DailyWindowReset {
+    pub vault_policy: Pubkey,
+    pub owner: Pubkey,
+    pub previous_spent: u64,
+    pub timestamp: i64,
+}
+
+

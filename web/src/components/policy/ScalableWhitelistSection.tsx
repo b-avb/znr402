@@ -12,13 +12,19 @@ import { useOwnerWallet } from "@/hooks/useOwnerWallet";
 import { useOptionalVaultControl } from "@/hooks/useVaultControl";
 import { useI18n } from "@/i18n";
 import { formatBlockchainError } from "@/lib/aegis-errors";
-import { explorerAddressUrl, shortenAddress } from "@/lib/format";
+import {
+  explorerAddressUrl,
+  formatTokenUnits,
+  parseTokenUnits,
+  shortenAddress,
+} from "@/lib/format";
 import { runWithRpcCacheBypass, sleepWithAbort } from "@/lib/rpc-resilience";
 import {
   type DecodedWhitelistEntry,
   WHITELIST_ENTRY_DISCRIMINATOR,
   buildAddWhitelistEntryInstruction,
   buildRemoveWhitelistEntryInstruction,
+  buildUpsertWhitelistCapInstruction,
   decodeWhitelistEntryAccount,
   deriveWhitelistEntryPdaBrowser,
 } from "@/lib/vault-codec";
@@ -153,6 +159,7 @@ export function ScalableWhitelistSection() {
   const vaultControl = useOptionalVaultControl();
 
   const [recipientInput, setRecipientInput] = useState("");
+  const [capInput, setCapInput] = useState("");
   const [entries, setEntries] = useState<readonly OnChainWhitelistItem[]>([]);
   const [loadingEntries, setLoadingEntries] = useState(false);
   const [rpcQueryError, setRpcQueryError] = useState(false);
@@ -315,6 +322,16 @@ export function ScalableWhitelistSection() {
       return;
     }
 
+    const trimmedCap = capInput.trim();
+    let parsedCapRaw: bigint | null = null;
+    if (trimmedCap.length > 0) {
+      parsedCapRaw = parseTokenUnits(trimmedCap, 6);
+      if (parsedCapRaw === null || parsedCapRaw < 0n) {
+        setError(copy.invalidCap);
+        return;
+      }
+    }
+
     busyLockRef.current = true;
     setBusyKey("add");
     try {
@@ -328,13 +345,23 @@ export function ScalableWhitelistSection() {
         recipientPk,
         PUBLIC_APP_CONFIG.aegisProgramId,
       );
-      const ix = buildAddWhitelistEntryInstruction({
-        owner: ownerPublicKey,
-        vaultPolicy: vaultPolicyPk,
-        whitelistEntry: entryPda,
-        recipient: recipientPk,
-        programId: PUBLIC_APP_CONFIG.aegisProgramId,
-      });
+      const ix =
+        parsedCapRaw !== null
+          ? buildUpsertWhitelistCapInstruction({
+              owner: ownerPublicKey,
+              vaultPolicy: vaultPolicyPk,
+              whitelistEntry: entryPda,
+              recipient: recipientPk,
+              maxPerTx: parsedCapRaw,
+              programId: PUBLIC_APP_CONFIG.aegisProgramId,
+            })
+          : buildAddWhitelistEntryInstruction({
+              owner: ownerPublicKey,
+              vaultPolicy: vaultPolicyPk,
+              whitelistEntry: entryPda,
+              recipient: recipientPk,
+              programId: PUBLIC_APP_CONFIG.aegisProgramId,
+            });
       const sig = await signAndConfirmOwnerTransaction({
         connection,
         ownerPublicKey,
@@ -349,12 +376,16 @@ export function ScalableWhitelistSection() {
           recipient: recipientPk,
           bump: entryBump,
           addedAt: BigInt(Math.floor(Date.now() / 1000)),
+          maxPerTx: parsedCapRaw ?? 0n,
         },
       };
 
       setRecipientInput("");
+      setCapInput("");
       setLastSig(sig);
-      setStatusLabel(copy.addedStatus);
+      setStatusLabel(
+        parsedCapRaw !== null ? copy.capUpdatedStatus : copy.addedStatus,
+      );
       recordOptimisticAdd(vaultPreview.vaultPolicy, optimisticItem);
       setEntries((prev) => mergeAndSortWhitelistEntries(prev, [optimisticItem]));
       whitelistCache.delete(vaultPreview.vaultPolicy);
@@ -377,7 +408,12 @@ export function ScalableWhitelistSection() {
             }
           }
         }
-        await refreshSolBalance();
+        await Promise.all([
+          refreshSolBalance(),
+          parsedCapRaw !== null && vaultControl
+            ? vaultControl.refreshVaultState({ bypassCache: true })
+            : Promise.resolve(),
+        ]);
       });
     } catch (err: unknown) {
       setError(formatBlockchainError(err, locale));
@@ -436,14 +472,23 @@ export function ScalableWhitelistSection() {
         </div>
 
         {canSignAnchorTransactions ? (
-          <div className="flex w-full items-center gap-2 sm:w-auto">
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:flex-nowrap">
             <input
               type="text"
               value={recipientInput}
               onChange={(e) => setRecipientInput(e.target.value)}
               placeholder={copy.placeholder}
               spellCheck={false}
-              className="h-8 w-full rounded-md border border-white/[0.08] bg-white/[0.03] px-3 font-mono text-[12px] text-zinc-100 placeholder:text-zinc-600 focus:border-white/30 focus:outline-none sm:w-60"
+              className="h-8 w-full rounded-md border border-white/[0.08] bg-white/[0.03] px-3 font-mono text-[12px] text-zinc-100 placeholder:text-zinc-600 focus:border-white/30 focus:outline-none sm:w-52"
+            />
+            <input
+              type="text"
+              inputMode="decimal"
+              value={capInput}
+              onChange={(e) => setCapInput(e.target.value)}
+              placeholder={copy.capPlaceholder}
+              spellCheck={false}
+              className="h-8 w-36 rounded-md border border-white/[0.08] bg-white/[0.03] px-2.5 font-mono text-[12px] text-zinc-100 placeholder:text-zinc-600 focus:border-white/30 focus:outline-none"
             />
             <Button
               variant="secondary"
@@ -488,7 +533,20 @@ export function ScalableWhitelistSection() {
                   {entry.decoded.recipient.toBase58()}
                 </div>
                 <div className="font-mono text-[11px] text-zinc-500">
-                  PDA {shortenAddress(entry.pda, 6)}
+                  PDA {shortenAddress(entry.pda, 6)} ·{" "}
+                  <span
+                    className={
+                      entry.decoded.maxPerTx > 0n
+                        ? "text-emerald-400"
+                        : "text-zinc-500"
+                    }
+                  >
+                    {entry.decoded.maxPerTx > 0n
+                      ? copy.capBadge(
+                          formatTokenUnits(entry.decoded.maxPerTx, 6, 2),
+                        )
+                      : copy.capGlobalFallback}
+                  </span>
                 </div>
               </div>
 

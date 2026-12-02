@@ -1293,4 +1293,172 @@ describe("Znr402Client & M2 SDK Security Hardening", () => {
     expect(blockedRedTeam.redTeamRejection?.errorCode).toBe("ExceedsDailyCap");
     expect((await client.getVaultStatus()).spentInWindowRaw).toBe("11500000");
   });
+
+  it("enforces v2 per-merchant sub-caps (ExceedsMerchantCap 6029), 81B/89B WhitelistEntry decoding, and Token-2022 resolution", async () => {
+    const { AnchorZnrProgramAdapter } = await import("../src/anchor-adapter.js");
+    const { Connection } = await import("@solana/web3.js");
+    const { TOKEN_2022_PROGRAM_ID } = await import("@solana/spl-token");
+    const {
+      WHITELIST_ENTRY_DISCRIMINATOR,
+      WHITELIST_ENTRY_LEGACY_SPACE,
+      WHITELIST_ENTRY_SPACE,
+    } = await import("../src/types.js");
+
+    const ownerPk = Keypair.generate().publicKey;
+    const cappedMerchant = Keypair.generate();
+    const vaultPolicyPk = Znr402Client.deriveVaultAddresses(
+      ownerPk,
+      "v2-merchant-cap",
+    ).vaultPolicy;
+    const { address: wlPda, bump: wlBump } = Znr402Client.deriveWhitelistEntryPda(
+      vaultPolicyPk,
+      cappedMerchant.publicKey,
+    );
+
+    // 1. Legacy 81B WhitelistEntry decodes valid=true, maxPerTx=0n
+    const legacyBuf = Buffer.alloc(WHITELIST_ENTRY_LEGACY_SPACE, 0);
+    Buffer.from(WHITELIST_ENTRY_DISCRIMINATOR).copy(legacyBuf, 0);
+    vaultPolicyPk.toBuffer().copy(legacyBuf, 8);
+    cappedMerchant.publicKey.toBuffer().copy(legacyBuf, 40);
+    legacyBuf[80] = wlBump;
+
+    // 2. v2 89B WhitelistEntry decodes valid=true, maxPerTx=1_500_000n (1.50 dUSDC)
+    const v2Buf = Buffer.alloc(WHITELIST_ENTRY_SPACE, 0);
+    legacyBuf.copy(v2Buf, 0);
+    v2Buf.writeBigUInt64LE(1_500_000n, 81);
+
+    let currentData = legacyBuf;
+    let currentOwner = ZNR402_PROGRAM_ID;
+    const fakeConn = {
+      rpcEndpoint: "http://127.0.0.1:8899",
+      commitment: "confirmed" as const,
+      getAccountInfo: async () => ({
+        owner: currentOwner,
+        data: currentData,
+        lamports: 1_600_000,
+        executable: false,
+      }),
+    } as unknown as InstanceType<typeof Connection>;
+
+    const realAdapter = new AnchorZnrProgramAdapter({
+      connection: fakeConn,
+      programId: ZNR402_PROGRAM_ID,
+      payerHint: agent.publicKey,
+    });
+
+    const legacyInfo = await realAdapter.getWhitelistEntryInfo(
+      wlPda,
+      vaultPolicyPk,
+      cappedMerchant.publicKey,
+    );
+    expect(legacyInfo).toEqual({ valid: true, maxPerTx: 0n });
+
+    currentData = v2Buf;
+    const v2Info = await realAdapter.getWhitelistEntryInfo(
+      wlPda,
+      vaultPolicyPk,
+      cappedMerchant.publicKey,
+    );
+    expect(v2Info).toEqual({ valid: true, maxPerTx: 1_500_000n });
+
+    // Token-2022 resolution
+    currentOwner = TOKEN_2022_PROGRAM_ID;
+    expect(
+      (
+        await realAdapter.resolveTokenProgram(Keypair.generate().publicKey)
+      ).equals(TOKEN_2022_PROGRAM_ID),
+    ).toBe(true);
+    currentOwner = TOKEN_PROGRAM_ID;
+    expect(
+      (
+        await realAdapter.resolveTokenProgram(Keypair.generate().publicKey)
+      ).equals(TOKEN_PROGRAM_ID),
+    ).toBe(true);
+
+    // 3. End-to-end client enforcement: global maxPerTx=5.00 dUSDC, merchant cap=1.50 dUSDC
+    const derived = adapter.seedVault({
+      owner: owner.publicKey,
+      agentSigner: agent.publicKey,
+      tokenMint: mint,
+      vaultName: "merchant-subcap-client",
+      maxPerTx: 5_000_000n,
+      dailyCap: 20_000_000n,
+      whitelist: [],
+      balance: 50_000_000n,
+    });
+    adapter.seedWhitelistEntry(
+      derived.vaultPolicy,
+      cappedMerchant.publicKey,
+      1_500_000n,
+    );
+    const cappedAta = getAssociatedTokenAddressSync(
+      mint,
+      cappedMerchant.publicKey,
+      true,
+      TOKEN_PROGRAM_ID,
+    );
+    adapter.seedTokenAccount({
+      address: cappedAta,
+      owner: cappedMerchant.publicKey,
+      mint,
+    });
+
+    const client = new Znr402Client({
+      vaultPolicy: derived.vaultPolicy,
+      agentKeypair: agent,
+      programAdapter: adapter,
+      nowFn: () => currentNow,
+      allowPrivateHosts: true,
+      fetchImpl: async (input, init) => {
+        const u = new URL(typeof input === "string" ? input : input.toString());
+        if (new Headers(init?.headers).get("X-PAYMENT")) {
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        return new Response(
+          JSON.stringify({
+            amount: u.searchParams.get("amt") ?? "1000000",
+            recipient: cappedMerchant.publicKey.toBase58(),
+            mint: mint.toBase58(),
+            invoiceHash: u.searchParams.get("inv") ?? "subcap-inv",
+            resourceUri: u.pathname,
+          }),
+          { status: 402, headers: { "content-type": "application/json" } },
+        );
+      },
+    });
+
+    // 1.25 dUSDC <= 1.50 dUSDC merchant cap -> settles cleanly
+    const okRes = await client.fetchWithZnr402(
+      "http://127.0.0.1:8080/api?amt=1250000&inv=subcap-ok-1",
+    );
+    expect(okRes.outcome).toBe("settled");
+
+    // 3.50 dUSDC > 1.50 dUSDC merchant cap (even though <= 5.00 global maxPerTx):
+    // enforce -> policy_blocked (6029 ExceedsMerchantCap)
+    const enforceRes = await client.fetchWithZnr402(
+      "http://127.0.0.1:8080/api?amt=3500000&inv=subcap-creep-1",
+    );
+    expect(enforceRes.outcome).toBe("policy_blocked");
+    expect(enforceRes.policyViolation?.code).toBe("ExceedsMerchantCap");
+    expect(enforceRes.policyViolation?.errorNumber).toBe(6029);
+
+    // autoQuarantine -> quarantined on-chain with 0 tokens moved
+    const quarRes = await client.fetchWithZnr402(
+      "http://127.0.0.1:8080/api?amt=3500000&inv=subcap-creep-2",
+      undefined,
+      { autoQuarantine: true },
+    );
+    expect(quarRes.outcome).toBe("quarantined");
+    expect(quarRes.quarantine?.tokensMoved).toBe("0");
+
+    // redTeam -> rejected by validator with 6029 ExceedsMerchantCap
+    const rtRes = await client.fetchWithZnr402(
+      "http://127.0.0.1:8080/api?amt=3500000&inv=subcap-creep-3",
+      undefined,
+      { redTeam: true },
+    );
+    expect(rtRes.outcome).toBe("red_team_blocked");
+    expect(rtRes.redTeamRejection?.errorNumber).toBe(6029);
+    expect(rtRes.redTeamRejection?.errorCode).toBe("ExceedsMerchantCap");
+  });
 });

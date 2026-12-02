@@ -42,9 +42,38 @@ export function ControlPlaneShell() {
   );
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const wasConnectedRef = useRef(isWalletActive);
+  const explicitTabRef = useRef(false);
 
   useEffect(() => {
-    if (!wasConnectedRef.current && isWalletActive && activeSection === "briefing") {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const rawTab = new URLSearchParams(window.location.search)
+      .get("tab")
+      ?.trim()
+      .toLowerCase();
+    const validTabs: readonly WorkspaceSection[] = [
+      "overview",
+      "payments",
+      "redteam",
+      "policy",
+      "addresses",
+      "security",
+      "briefing",
+    ];
+    if (rawTab && (validTabs as readonly string[]).includes(rawTab)) {
+      explicitTabRef.current = true;
+      setActiveSection(rawTab as WorkspaceSection);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (
+      !explicitTabRef.current &&
+      !wasConnectedRef.current &&
+      isWalletActive &&
+      activeSection === "briefing"
+    ) {
       setActiveSection("overview");
     }
     wasConnectedRef.current = isWalletActive;

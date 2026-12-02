@@ -66,6 +66,8 @@ export function RedTeamEvidenceList({
         line.includes("Error Code") ||
         line.includes("Blocked by ZNR402") ||
         line.includes("Blocked by Aegis402") ||
+        line.includes("OwnerMismatch") ||
+        line.includes("owner does not match") ||
         line.includes("custom program error"),
     ) ?? [];
 
@@ -107,7 +109,9 @@ export function RedTeamEvidenceList({
             <span className="font-mono text-[12px] text-zinc-400">
               {scraped.provider === "firecrawl"
                 ? ev.providerFirecrawl
-                : ev.providerLocal}
+                : scraped.provider === "direct-https-fetch"
+                  ? ev.providerDirectHttps
+                  : ev.providerLocal}
             </span>
           </div>
           <pre className="mt-2.5 whitespace-pre-wrap break-words bg-[#08080A] px-3.5 py-3 font-mono text-[12px] leading-relaxed text-zinc-300">
@@ -118,11 +122,27 @@ export function RedTeamEvidenceList({
 
       {scraped ? (
         <div className="py-4">
-          <div className="text-[13px] font-medium text-zinc-200">
-            {ev.toolCallDiffTitle}
-          </div>
-          <div className="text-[12px] text-zinc-500">
-            {ev.toolCallZeroTrustMeta}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-[13px] font-medium text-zinc-200">
+                {ev.toolCallDiffTitle}
+              </div>
+              <div className="text-[12px] text-zinc-500">
+                {ev.toolCallZeroTrustMeta}
+              </div>
+            </div>
+            {scraped.agentEval ? (
+              <span
+                className={[
+                  "font-mono text-[11.5px]",
+                  scraped.agentEval.liveLlm ? "text-amber-300" : "text-zinc-500",
+                ].join(" ")}
+              >
+                {scraped.agentEval.liveLlm
+                  ? ev.liveLlmBadge(scraped.agentEval.model)
+                  : ev.deterministicParserBadge}
+              </span>
+            ) : null}
           </div>
           <div className="mt-2.5 space-y-1 bg-[#08080A] px-3.5 py-3 font-mono text-[12px] leading-relaxed">
             <div className="text-zinc-500">
@@ -138,6 +158,11 @@ export function RedTeamEvidenceList({
                 ),
               )}
             </div>
+            {scraped.agentEval?.reasoning ? (
+              <div className="pt-0.5 text-zinc-500">
+                {`// ${scraped.agentEval.reasoning}`}
+              </div>
+            ) : null}
           </div>
         </div>
       ) : null}

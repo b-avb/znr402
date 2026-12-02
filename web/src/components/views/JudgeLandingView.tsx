@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowRight, ArrowUpRight, Check, Copy, Play } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { WorkspaceSection } from "@/components/layout/AppSidebar";
 import { Button } from "@/components/ui/Button";
 import { PUBLIC_APP_CONFIG } from "@/config/env";
@@ -36,6 +36,44 @@ export function JudgeLandingView({
   const { m } = useI18n();
   const { vaultPreview } = useOwnerWallet();
   const [mcpCopied, setMcpCopied] = useState(false);
+  const [liveStats, setLiveStats] = useState<{
+    readonly vaults: number;
+    readonly receipts: number;
+    readonly quarantines: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (process.env.NODE_ENV === "test") {
+      return;
+    }
+    let cancelled = false;
+    fetch("/api/protocol-stats")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: unknown) => {
+        if (cancelled || !data || typeof data !== "object") {
+          return;
+        }
+        const rec = data as Record<string, unknown>;
+        if (
+          typeof rec.vaults === "number" &&
+          typeof rec.receipts === "number" &&
+          typeof rec.quarantines === "number" &&
+          rec.vaults > 0
+        ) {
+          setLiveStats({
+            vaults: rec.vaults,
+            receipts: rec.receipts,
+            quarantines: rec.quarantines,
+          });
+        }
+      })
+      .catch(() => {
+        // Non-fatal telemetry enhancement
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const jl = m.judgeLanding;
   const cluster = PUBLIC_APP_CONFIG.solanaCluster;
@@ -59,7 +97,7 @@ export function JudgeLandingView({
           command: "npx",
           args: ["-y", "@znr402/mcp"],
           env: {
-            SOLANA_RPC_URL: "https://api.devnet.solana.com",
+            SOLANA_RPC_URL: PUBLIC_APP_CONFIG.solanaRpcUrl,
             ZNR402_PROGRAM_ID: programId,
             ZNR402_VAULT_POLICY:
               vaultPreview?.vaultPolicy ?? "<YOUR_VAULT_POLICY_PDA>",
@@ -69,7 +107,7 @@ export function JudgeLandingView({
       },
     },
     null,
-    2,
+  2,
   );
 
   const handleCopyMcp = async () => {
@@ -160,6 +198,20 @@ export function JudgeLandingView({
         <span className="font-mono text-[11.5px] text-zinc-500">
           {jl.eyebrowMeta}
         </span>
+        {liveStats ? (
+          <>
+            <span className="text-zinc-700" aria-hidden="true">
+              ·
+            </span>
+            <span className="font-mono text-[11.5px] text-emerald-400">
+              {jl.liveStatsMeta(
+                liveStats.vaults,
+                liveStats.receipts,
+                liveStats.quarantines,
+              )}
+            </span>
+          </>
+        ) : null}
       </div>
 
       {/* Hero contrast headline + 1-sentence ZNR402 summary */}

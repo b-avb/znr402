@@ -9,19 +9,24 @@ import { formatBlockchainError } from "@/lib/aegis-errors";
 import { getOrCreateAgentSessionKeypair } from "@/lib/browser-signers";
 import {
   type X402PaymentPhase,
+  type X402ReplayRejectionTrace,
   type X402SettlementTrace,
   executeAutonomousAlphaFeedSettlement,
+  simulateDuplicateInvoiceReplay,
 } from "@/lib/x402-client";
 
-export type { X402PaymentPhase, X402SettlementTrace };
+export type { X402PaymentPhase, X402ReplayRejectionTrace, X402SettlementTrace };
 
 export interface UseX402PaymentResult {
   readonly phase: X402PaymentPhase;
   readonly settling: boolean;
+  readonly replaying?: boolean;
   readonly phaseLabel: string | null;
   readonly paymentError: string | null;
   readonly trace: X402SettlementTrace | null;
+  readonly replayTrace?: X402ReplayRejectionTrace | null;
   readonly settleAlphaFeed: () => Promise<void>;
+  readonly simulateReplayAttack?: () => Promise<void>;
   readonly resetPaymentState: () => void;
 }
 
@@ -33,8 +38,11 @@ export function useX402Payment(): UseX402PaymentResult {
   const { onChainPolicy, refreshVaultState } = useVaultControl();
 
   const [phase, setPhase] = useState<X402PaymentPhase>("idle");
+  const [replaying, setReplaying] = useState(false);
   const [paymentError, setPaymentError] = useState<string | null>(null);
   const [trace, setTrace] = useState<X402SettlementTrace | null>(null);
+  const [replayTrace, setReplayTrace] =
+    useState<X402ReplayRejectionTrace | null>(null);
   const settlingLockRef = useRef<boolean>(false);
 
   const activeVaultPolicy = vaultPreview?.vaultPolicy ?? null;
@@ -42,12 +50,14 @@ export function useX402Payment(): UseX402PaymentResult {
     setPhase("idle");
     setPaymentError(null);
     setTrace(null);
+    setReplayTrace(null);
   }, [activeVaultPolicy]);
 
   const resetPaymentState = useCallback(() => {
     setPhase("idle");
     setPaymentError(null);
     setTrace(null);
+    setReplayTrace(null);
   }, []);
 
   const settleAlphaFeed = useCallback(async () => {
@@ -75,6 +85,7 @@ export function useX402Payment(): UseX402PaymentResult {
 
     settlingLockRef.current = true;
     setPaymentError(null);
+    setReplayTrace(null);
     try {
       const result = await executeAutonomousAlphaFeedSettlement({
         connection,
@@ -104,6 +115,31 @@ export function useX402Payment(): UseX402PaymentResult {
     locale,
   ]);
 
+  const simulateReplayAttack = useCallback(async () => {
+    if (settlingLockRef.current || !trace || !vaultPreview || !onChainPolicy) {
+      return;
+    }
+    settlingLockRef.current = true;
+    setReplaying(true);
+    setPaymentError(null);
+    try {
+      const agentKeypair = getOrCreateAgentSessionKeypair();
+      const result = await simulateDuplicateInvoiceReplay({
+        connection,
+        vaultPreview,
+        onChainPolicy,
+        agentKeypair,
+        settledTrace: trace,
+      });
+      setReplayTrace(result);
+    } catch (err: unknown) {
+      setPaymentError(formatBlockchainError(err, locale));
+    } finally {
+      settlingLockRef.current = false;
+      setReplaying(false);
+    }
+  }, [trace, vaultPreview, onChainPolicy, connection, locale]);
+
   const settling =
     phase === "challenging" ||
     phase === "bootstrapping_sol" ||
@@ -123,10 +159,13 @@ export function useX402Payment(): UseX402PaymentResult {
   return {
     phase,
     settling,
+    replaying,
     phaseLabel: phaseLabels[phase],
     paymentError,
     trace,
+    replayTrace,
     settleAlphaFeed,
+    simulateReplayAttack,
     resetPaymentState,
   };
 }

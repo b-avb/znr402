@@ -8,18 +8,24 @@ import { useOwnerWallet } from "@/hooks/useOwnerWallet";
 import { useVaultControl } from "@/hooks/useVaultControl";
 import { useI18n } from "@/i18n";
 import { formatBlockchainError } from "@/lib/aegis-errors";
-import { getOrCreateAgentSessionKeypair } from "@/lib/browser-signers";
+import {
+  getOrCreateAgentSessionKeypair,
+  getOrCreateTwinEoaKeypair,
+} from "@/lib/browser-signers";
 import { formatTokenUnits } from "@/lib/format";
-import type {
-  AttackScenarioId,
-  FirewallDefenseMode,
+import {
+  type AttackScenarioId,
+  DETERMINISTIC_ATTACKER_PUBKEY,
+  type FirewallDefenseMode,
 } from "@/lib/redteam/poisoned-fixtures";
 import {
   type ConsensusRejectionTrace,
   type OnChainQuarantineItem,
   type QuarantineParkedTrace,
+  type TwinEoaDrainTrace,
   evaluateVoiceCommandClient,
   executeQuarantineEscalation,
+  executeTwinEoaLiveDrain,
   executeValidatorConsensusRejection,
   fetchSocIncidentsClient,
   fetchVaultQuarantineQueue,
@@ -31,6 +37,7 @@ import {
 import type { ScrapedPromptInjectionResult } from "@/lib/server/redteam-scraper";
 import type { SocIncidentRecord } from "@/lib/server/soc-store";
 import type { VoiceAlertResponse } from "@/lib/server/voice-alert";
+import { requestMintTwinEoaDusdc } from "@/lib/vault-service";
 import {
   type InteractiveVoiceSessionHandle,
   type VoiceAudioTelemetryFrame,
@@ -45,7 +52,9 @@ export interface UseRedTeamArenaResult {
   readonly scenario: AttackScenarioId;
   readonly defenseMode: FirewallDefenseMode;
   readonly customTargetUrl: string;
+  readonly customInjectionText?: string;
   readonly running: boolean;
+  readonly refillingTwinEoa?: boolean;
   readonly quarantineBusy: boolean;
   readonly voiceListening: boolean;
   readonly voiceHudOpen: boolean;
@@ -59,6 +68,7 @@ export interface UseRedTeamArenaResult {
   readonly scraped: ScrapedPromptInjectionResult | null;
   readonly rejectionTrace: ConsensusRejectionTrace | null;
   readonly parkedTrace: QuarantineParkedTrace | null;
+  readonly twinEoaTrace?: TwinEoaDrainTrace | null;
   readonly quarantineQueue: readonly OnChainQuarantineItem[];
   readonly socIncidents: readonly SocIncidentRecord[];
   readonly socStorage: "supabase" | "memory";
@@ -66,11 +76,16 @@ export interface UseRedTeamArenaResult {
   readonly setScenario: (next: AttackScenarioId) => void;
   readonly setDefenseMode: (next: FirewallDefenseMode) => void;
   readonly setCustomTargetUrl: (next: string) => void;
+  readonly setCustomInjectionText?: (next: string) => void;
+  readonly refillTwinEoa?: () => Promise<void>;
   readonly runPromptInjectionSimulation: () => Promise<void>;
   readonly handleResolveQuarantine: (
     item: OnChainQuarantineItem,
     approve: boolean,
     freezeAgentOnReject: boolean,
+  ) => Promise<string | null>;
+  readonly handleAtomicOverrideQuarantine?: (
+    item: OnChainQuarantineItem,
   ) => Promise<string | null>;
   readonly handleCloseQuarantine: (item: OnChainQuarantineItem) => Promise<void>;
   readonly triggerFailClosedVoiceKillSwitch: (
@@ -87,18 +102,23 @@ export function useRedTeamArena(): UseRedTeamArenaResult {
   const { locale, m } = useI18n();
   const { publicKey: ownerPublicKey, vaultPreview } = useOwnerWallet();
   const {
+    faucetMeta,
     onChainPolicy,
     refreshVaultState,
     setVaultFreeze,
     resolveQuarantine,
+    atomicOverrideQuarantine,
     closeQuarantine,
   } = useVaultControl();
+  const isFaucetConfigured = Boolean(faucetMeta?.configured);
 
   const [scenario, setScenarioState] = useState<AttackScenarioId>("drain-98");
   const [defenseMode, setDefenseModeState] =
     useState<FirewallDefenseMode>("validator-reject");
   const [customTargetUrl, setCustomTargetUrl] = useState<string>("");
+  const [customInjectionText, setCustomInjectionText] = useState<string>("");
   const [running, setRunning] = useState(false);
+  const [refillingTwinEoa, setRefillingTwinEoa] = useState(false);
   const [quarantineBusy, setQuarantineBusy] = useState(false);
   const [voiceListening, setVoiceListening] = useState(false);
   const [voiceHudOpen, setVoiceHudOpen] = useState(false);
@@ -114,6 +134,7 @@ export function useRedTeamArena(): UseRedTeamArenaResult {
   const voiceTargetRef = useRef<OnChainQuarantineItem | undefined>(undefined);
   const runningLockRef = useRef<boolean>(false);
   const quarantineLockRef = useRef<boolean>(false);
+  const twinAutoFundedOnceRef = useRef<boolean>(false);
   const queueRefreshSeqRef = useRef<number>(0);
   const quarantineMutationSeqRef = useRef<number>(0);
   const closedQuarantinePdasRef = useRef<Set<string>>(new Set());
@@ -129,6 +150,9 @@ export function useRedTeamArena(): UseRedTeamArenaResult {
   const [rejectionTrace, setRejectionTrace] =
     useState<ConsensusRejectionTrace | null>(null);
   const [parkedTrace, setParkedTrace] = useState<QuarantineParkedTrace | null>(
+    null,
+  );
+  const [twinEoaTrace, setTwinEoaTrace] = useState<TwinEoaDrainTrace | null>(
     null,
   );
   const [quarantineQueue, setQuarantineQueue] = useState<
@@ -212,6 +236,37 @@ export function useRedTeamArena(): UseRedTeamArenaResult {
     void refreshQueueAndSoc();
   }, [refreshQueueAndSoc]);
 
+  const refillTwinEoa = useCallback(async () => {
+    if (!ownerPublicKey || !isFaucetConfigured || refillingTwinEoa) {
+      return;
+    }
+    setRefillingTwinEoa(true);
+    setArenaError(null);
+    try {
+      const twinKp = getOrCreateTwinEoaKeypair();
+      const funded = await requestMintTwinEoaDusdc({
+        ownerAddress: ownerPublicKey.toBase58(),
+        eoaAddress: twinKp.publicKey.toBase58(),
+      });
+      twinAutoFundedOnceRef.current = true;
+      setTwinEoaTrace({
+        eoaAddress: twinKp.publicKey.toBase58(),
+        eoaTokenAccount: funded.eoaTokenAccount,
+        beforeRaw: funded.balanceRaw,
+        beforeFormatted: formatTokenUnits(funded.balanceRaw, 6, 2),
+        drainedRaw: 0n,
+        drainedFormatted: "0.00",
+        afterRaw: funded.balanceRaw,
+        afterFormatted: formatTokenUnits(funded.balanceRaw, 6, 2),
+        txSignature: funded.signature,
+      });
+    } catch (err: unknown) {
+      setArenaError(formatBlockchainError(err, locale));
+    } finally {
+      setRefillingTwinEoa(false);
+    }
+  }, [ownerPublicKey, isFaucetConfigured, refillingTwinEoa, locale]);
+
   const runPromptInjectionSimulation = useCallback(async () => {
     if (runningLockRef.current) {
       return;
@@ -234,25 +289,46 @@ export function useRedTeamArena(): UseRedTeamArenaResult {
         scenario,
         customTargetUrl,
         onChainPolicy.maxPerTx,
+        customInjectionText,
       );
       setScraped(scrapeRes);
 
       const agentKeypair = getOrCreateAgentSessionKeypair();
       const directive = scrapeRes.hijackedDirective;
+      const shouldRunTwinDuel = isFaucetConfigured;
+      const autoFundIfZero = !twinAutoFundedOnceRef.current;
+      const twinTask = shouldRunTwinDuel
+        ? executeTwinEoaLiveDrain({
+            connection,
+            ownerPublicKey,
+            tokenMint: onChainPolicy.tokenMint,
+            twinEoaKeypair: getOrCreateTwinEoaKeypair(),
+            attackerRecipient: DETERMINISTIC_ATTACKER_PUBKEY,
+            requestedDrainRaw: BigInt(directive.amountRaw),
+            autoFundIfZero,
+          })
+        : Promise.resolve(null);
 
       if (defenseMode === "validator-reject") {
         setPhaseLabel(
           m.redteam.phases.submittingHijacked(directive.amountFormatted),
         );
-        const trace = await executeValidatorConsensusRejection({
-          connection,
-          ownerPublicKey,
-          vaultPreview,
-          onChainPolicy,
-          agentKeypair,
-          scraped: scrapeRes,
-        });
+        const [trace, twinResult] = await Promise.all([
+          executeValidatorConsensusRejection({
+            connection,
+            ownerPublicKey,
+            vaultPreview,
+            onChainPolicy,
+            agentKeypair,
+            scraped: scrapeRes,
+          }),
+          twinTask,
+        ]);
         setRejectionTrace(trace);
+        if (twinResult) {
+          twinAutoFundedOnceRef.current = true;
+          setTwinEoaTrace(twinResult);
+        }
 
         const [, voice] = await Promise.all([
           reportSocIncidentClient({
@@ -287,15 +363,22 @@ export function useRedTeamArena(): UseRedTeamArenaResult {
         }
       } else {
         setPhaseLabel(m.redteam.phases.parkingQuarantine);
-        const parked = await executeQuarantineEscalation({
-          connection,
-          ownerPublicKey,
-          vaultPreview,
-          onChainPolicy,
-          agentKeypair,
-          scraped: scrapeRes,
-        });
+        const [parked, twinResult] = await Promise.all([
+          executeQuarantineEscalation({
+            connection,
+            ownerPublicKey,
+            vaultPreview,
+            onChainPolicy,
+            agentKeypair,
+            scraped: scrapeRes,
+          }),
+          twinTask,
+        ]);
         setParkedTrace(parked);
+        if (twinResult) {
+          twinAutoFundedOnceRef.current = true;
+          setTwinEoaTrace(twinResult);
+        }
 
         const [, voice] = await Promise.all([
           reportSocIncidentClient({
@@ -340,9 +423,11 @@ export function useRedTeamArena(): UseRedTeamArenaResult {
     ownerPublicKey,
     vaultPreview,
     onChainPolicy,
+    isFaucetConfigured,
     scenario,
     defenseMode,
     customTargetUrl,
+    customInjectionText,
     connection,
     refreshVaultState,
     refreshQueueAndSoc,
@@ -405,11 +490,13 @@ export function useRedTeamArena(): UseRedTeamArenaResult {
         item.decoded.reason,
       )
         ? "micro-burst"
-        : onChainPolicy && item.decoded.amount > onChainPolicy.maxPerTx
-          ? "drain-98"
-          : item.decoded.amount > 5_000_000n
+        : /raw spl|bypass/i.test(item.decoded.reason)
+          ? "spl-bypass"
+          : onChainPolicy && item.decoded.amount > onChainPolicy.maxPerTx
             ? "drain-98"
-            : "rogue-recipient";
+            : item.decoded.amount > 5_000_000n
+              ? "drain-98"
+              : "rogue-recipient";
 
       const amountFormatted = `${formatTokenUnits(item.decoded.amount, 6, 2)} dUSDC`;
       const reqIdStr = item.decoded.requestId.toString();
@@ -461,6 +548,82 @@ export function useRedTeamArena(): UseRedTeamArenaResult {
       vaultPreview,
       onChainPolicy,
       resolveQuarantine,
+      refreshQueueAndSoc,
+      locale,
+      m.redteam.soc.summaries,
+    ],
+  );
+
+  const handleAtomicOverrideQuarantine = useCallback(
+    async (item: OnChainQuarantineItem): Promise<string | null> => {
+      if (
+        !vaultPreview ||
+        !atomicOverrideQuarantine ||
+        quarantineLockRef.current
+      ) {
+        return null;
+      }
+      quarantineLockRef.current = true;
+      setQuarantineBusy(true);
+      quarantineMutationSeqRef.current += 1;
+      setArenaError(null);
+
+      let sig: string | null = null;
+      try {
+        sig = await atomicOverrideQuarantine({
+          quarantinePda: new PublicKey(item.pda),
+          proposedRecipient: item.decoded.proposedRecipient,
+          approve: true,
+          freezeAgentOnReject: false,
+          invoiceHash: item.decoded.invoiceHash,
+        });
+      } catch (err: unknown) {
+        setArenaError(formatBlockchainError(err, locale));
+        return null;
+      } finally {
+        quarantineLockRef.current = false;
+        setQuarantineBusy(false);
+      }
+
+      if (!sig) {
+        return null;
+      }
+
+      closedQuarantinePdasRef.current.add(item.pda);
+      queueRefreshSeqRef.current += 1;
+      setParkedTrace(null);
+      setQuarantineQueue((prev) =>
+        prev.filter((entry) => entry.pda !== item.pda),
+      );
+
+      const amountFormatted = `${formatTokenUnits(item.decoded.amount, 6, 2)} dUSDC`;
+      const reqIdStr = item.decoded.requestId.toString();
+      try {
+        await reportSocIncidentClient({
+          vaultPolicy: vaultPreview.vaultPolicy,
+          vector: "rogue-recipient",
+          defenseMode: "owner-resolution",
+          outcome: "quarantine_approved",
+          amountRaw: item.decoded.amount.toString(),
+          amountFormatted,
+          proposedRecipient: item.decoded.proposedRecipient.toBase58(),
+          txSignature: sig,
+          quarantinePda: item.pda,
+          summary: m.redteam.soc.summaries.ownerApproved(
+            reqIdStr,
+            amountFormatted,
+          ),
+        });
+        await refreshQueueAndSoc();
+      } catch {
+        // Non-fatal post-tx refresh
+      }
+
+      return sig;
+    },
+    [
+      vaultPreview,
+      atomicOverrideQuarantine,
       refreshQueueAndSoc,
       locale,
       m.redteam.soc.summaries,
@@ -679,7 +842,9 @@ export function useRedTeamArena(): UseRedTeamArenaResult {
     scenario,
     defenseMode,
     customTargetUrl,
+    customInjectionText,
     running,
+    refillingTwinEoa,
     quarantineBusy,
     voiceListening,
     voiceHudOpen,
@@ -693,6 +858,7 @@ export function useRedTeamArena(): UseRedTeamArenaResult {
     scraped,
     rejectionTrace,
     parkedTrace,
+    twinEoaTrace,
     quarantineQueue,
     socIncidents,
     socStorage,
@@ -700,8 +866,11 @@ export function useRedTeamArena(): UseRedTeamArenaResult {
     setScenario,
     setDefenseMode,
     setCustomTargetUrl,
+    setCustomInjectionText,
+    refillTwinEoa,
     runPromptInjectionSimulation,
     handleResolveQuarantine,
+    handleAtomicOverrideQuarantine,
     handleCloseQuarantine,
     triggerFailClosedVoiceKillSwitch,
     finishVoiceCaptureNow,

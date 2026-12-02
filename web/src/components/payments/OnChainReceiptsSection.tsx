@@ -1,9 +1,11 @@
 "use client";
 
 import { useConnection } from "@solana/wallet-adapter-react";
+import { PublicKey } from "@solana/web3.js";
 import bs58 from "bs58";
 import { ArrowUpRight } from "lucide-react";
 import { useEffect, useState } from "react";
+import { Button } from "@/components/ui/Button";
 import { PUBLIC_APP_CONFIG } from "@/config/env";
 import { useI18n } from "@/i18n";
 import {
@@ -53,15 +55,20 @@ export function OnChainReceiptsSection({
   vaultPolicy,
   totalSettled,
   refreshTrigger,
+  canReclaimRent = false,
+  onReclaimReceipt,
 }: {
   readonly vaultPolicy: string | null;
   readonly totalSettled?: bigint | null;
   readonly refreshTrigger?: string | null;
+  readonly canReclaimRent?: boolean;
+  readonly onReclaimReceipt?: (receiptPda: PublicKey) => Promise<string | null>;
 }) {
   const { connection } = useConnection();
   const { m } = useI18n();
   const copy = m.payments.receipts;
   const [receipts, setReceipts] = useState<readonly OnChainReceiptItem[]>([]);
+  const [closingPda, setClosingPda] = useState<string | null>(null);
 
   useEffect(() => {
     if (
@@ -81,7 +88,8 @@ export function OnChainReceiptsSection({
     if (cacheEnabled) {
       const cached = receiptsCache.get(cacheKey);
       const isTriggerFresh =
-        !refreshTrigger || (cached !== undefined && refreshTrigger === cached.lastTrigger);
+        !refreshTrigger ||
+        (cached !== undefined && refreshTrigger === cached.lastTrigger);
       if (
         cached &&
         Date.now() - cached.cachedAtMs < RECEIPTS_CACHE_TTL_MS &&
@@ -158,6 +166,24 @@ export function OnChainReceiptsSection({
     };
   }, [connection, vaultPolicy, totalSettled, refreshTrigger]);
 
+  const handleReclaim = async (pda: string) => {
+    if (!onReclaimReceipt || closingPda !== null) {
+      return;
+    }
+    setClosingPda(pda);
+    try {
+      const sig = await onReclaimReceipt(new PublicKey(pda));
+      if (sig) {
+        setReceipts((prev) => prev.filter((item) => item.pda !== pda));
+        if (vaultPolicy && totalSettled !== null && totalSettled !== undefined) {
+          receiptsCache.delete(`${vaultPolicy}:${totalSettled.toString()}`);
+        }
+      }
+    } finally {
+      setClosingPda(null);
+    }
+  };
+
   if (receipts.length === 0) {
     return null;
   }
@@ -193,18 +219,36 @@ export function OnChainReceiptsSection({
                 </div>
               </div>
 
-              <a
-                href={explorerAddressUrl(
-                  item.pda,
-                  PUBLIC_APP_CONFIG.solanaCluster,
-                )}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label={copy.viewAria}
-                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-zinc-500 hover:text-zinc-200"
-              >
-                <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-              </a>
+              <div className="flex shrink-0 items-center gap-2">
+                {canReclaimRent && onReclaimReceipt ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    loading={closingPda === item.pda}
+                    disabled={closingPda !== null}
+                    onClick={() => {
+                      void handleReclaim(item.pda);
+                    }}
+                  >
+                    {closingPda === item.pda
+                      ? copy.reclaimingRent
+                      : copy.reclaimRentBtn}
+                  </Button>
+                ) : null}
+
+                <a
+                  href={explorerAddressUrl(
+                    item.pda,
+                    PUBLIC_APP_CONFIG.solanaCluster,
+                  )}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={copy.viewAria}
+                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-zinc-500 hover:text-zinc-200"
+                >
+                  <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </a>
+              </div>
             </div>
           );
         })}

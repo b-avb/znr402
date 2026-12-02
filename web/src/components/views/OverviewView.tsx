@@ -64,6 +64,7 @@ export function OverviewView({ onNavigate }: OverviewViewProps) {
     initializeVault,
     mintJudgeDusdc,
     setVaultFreeze,
+    resetDailyWindow,
     withdrawToOwner,
   } = useVaultControl();
 
@@ -311,10 +312,30 @@ export function OverviewView({ onNavigate }: OverviewViewProps) {
         </div>
 
         <div>
-          <div className="text-[12px] text-zinc-500">
-            {isVaultInitialized
-              ? m.overview.remaining24hBudget
-              : m.overview.default24hCap}
+          <div className="flex items-center justify-between gap-2 text-[12px] text-zinc-500">
+            <span>
+              {isVaultInitialized
+                ? m.overview.remaining24hBudget
+                : m.overview.default24hCap}
+            </span>
+            {isVaultInitialized &&
+            canSignAnchorTransactions &&
+            onChainPolicy &&
+            onChainPolicy.spentInWindow > 0n &&
+            resetDailyWindow ? (
+              <button
+                type="button"
+                disabled={actionPending !== null}
+                onClick={() => {
+                  void resetDailyWindow();
+                }}
+                className="font-mono text-[11px] text-zinc-400 transition-colors hover:text-zinc-100 disabled:opacity-50"
+              >
+                {actionPending === "reset-window"
+                  ? m.overview.resettingWindow
+                  : m.overview.resetWindowBtn}
+              </button>
+            ) : null}
           </div>
           <div className="mt-1 font-mono text-[19px] font-medium tracking-tight text-zinc-100">
             {isVaultInitialized && onChainPolicy

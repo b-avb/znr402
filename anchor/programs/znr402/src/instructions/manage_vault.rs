@@ -1,7 +1,7 @@
 use anchor_lang::prelude::*;
 
 use crate::errors::ZnrError;
-use crate::events::{PolicyUpdated, VaultFreezeToggled};
+use crate::events::{DailyWindowReset, PolicyUpdated, VaultFreezeToggled};
 use crate::state::VaultPolicy;
 use crate::utils::{derive_vault_authority, validate_policy_inputs};
 
@@ -73,4 +73,22 @@ pub fn set_freeze_handler(ctx: Context<OwnerManageVault>, is_frozen: bool) -> Re
 
     Ok(())
 }
+
+/// Owner-authorized reset of the 24-hour rolling spending window (`spent_in_window = 0`),
+/// restoring immediate autonomous agent budget without artificially inflating `daily_cap`.
+pub fn reset_daily_window_handler(ctx: Context<OwnerManageVault>) -> Result<()> {
+    let now = Clock::get()?.unix_timestamp;
+    let policy = &mut ctx.accounts.vault_policy;
+    let previous_spent = policy.reset_window(now);
+
+    emit!(DailyWindowReset {
+        vault_policy: policy.key(),
+        owner: policy.owner,
+        previous_spent,
+        timestamp: now,
+    });
+
+    Ok(())
+}
+
 

@@ -143,3 +143,32 @@ export function deactivateSandboxOwnerKeypair(): void {
     LEGACY_SANDBOX_OWNER_STORAGE_KEY,
   );
 }
+
+const TWIN_EOA_STORAGE_KEY = "znr402:twin_eoa_key_v1";
+let memoryTwinEoaKeypair: Keypair | null = null;
+
+/**
+ * Returns a dedicated ephemeral on-curve `.env` EOA comparison wallet for the
+ * Twin-Agent Live Duel in Red-Team Arena (isolated from both owner and agent_signer).
+ */
+export function getOrCreateTwinEoaKeypair(): Keypair {
+  if (memoryTwinEoaKeypair) {
+    return memoryTwinEoaKeypair;
+  }
+  const stored = readKeypairFromSessionStorage(
+    TWIN_EOA_STORAGE_KEY,
+    TWIN_EOA_STORAGE_KEY,
+  );
+  if (stored) {
+    memoryTwinEoaKeypair = stored;
+    return stored;
+  }
+  const agentPk = getOrCreateAgentSessionKeypair().publicKey;
+  let generated = Keypair.generate();
+  while (generated.publicKey.equals(agentPk)) {
+    generated = Keypair.generate();
+  }
+  memoryTwinEoaKeypair = generated;
+  writeKeypairToSessionStorage(TWIN_EOA_STORAGE_KEY, generated);
+  return generated;
+}

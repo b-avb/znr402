@@ -10,6 +10,7 @@ import {
 } from "@solana/web3.js";
 import {
   SPL_TOKEN_PROGRAM_ID,
+  TOKEN_2022_PROGRAM_ID,
   assertU64,
   writeU32LE,
   writeU64LE,
@@ -92,37 +93,49 @@ export function buildExecuteX402PaymentInstruction(params: {
   invoiceHash: Uint8Array;
   resourceUri: string;
   whitelistEntry?: PublicKey | null;
+  tokenProgramId?: PublicKey;
+  tokenMint?: PublicKey;
   programId?: PublicKey;
 }): TransactionInstruction {
   const programId = params.programId ?? AEGIS402_PROGRAM_ID;
+  const tokenProgramId = params.tokenProgramId ?? SPL_TOKEN_PROGRAM_ID;
   const data = encodeExecuteX402PaymentData({
     amount: params.amount,
     invoiceHash: params.invoiceHash,
     resourceUri: params.resourceUri,
   });
 
+  const keys = [
+    { pubkey: params.agentSigner, isSigner: true, isWritable: true },
+    { pubkey: params.vaultPolicy, isSigner: false, isWritable: true },
+    { pubkey: params.vaultAuthority, isSigner: false, isWritable: false },
+    { pubkey: params.vaultTokenAccount, isSigner: false, isWritable: true },
+    { pubkey: params.recipient, isSigner: false, isWritable: false },
+    {
+      pubkey: params.destinationTokenAccount,
+      isSigner: false,
+      isWritable: true,
+    },
+    { pubkey: params.paymentReceipt, isSigner: false, isWritable: true },
+    { pubkey: tokenProgramId, isSigner: false, isWritable: false },
+    { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+    {
+      pubkey: params.whitelistEntry ?? programId,
+      isSigner: false,
+      isWritable: false,
+    },
+  ];
+  if (tokenProgramId.equals(TOKEN_2022_PROGRAM_ID) && params.tokenMint) {
+    keys.push({
+      pubkey: params.tokenMint,
+      isSigner: false,
+      isWritable: false,
+    });
+  }
+
   return new TransactionInstruction({
     programId,
-    keys: [
-      { pubkey: params.agentSigner, isSigner: true, isWritable: true },
-      { pubkey: params.vaultPolicy, isSigner: false, isWritable: true },
-      { pubkey: params.vaultAuthority, isSigner: false, isWritable: false },
-      { pubkey: params.vaultTokenAccount, isSigner: false, isWritable: true },
-      { pubkey: params.recipient, isSigner: false, isWritable: false },
-      {
-        pubkey: params.destinationTokenAccount,
-        isSigner: false,
-        isWritable: true,
-      },
-      { pubkey: params.paymentReceipt, isSigner: false, isWritable: true },
-      { pubkey: SPL_TOKEN_PROGRAM_ID, isSigner: false, isWritable: false },
-      { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
-      {
-        pubkey: params.whitelistEntry ?? programId,
-        isSigner: false,
-        isWritable: false,
-      },
-    ],
+    keys,
     data: Buffer.from(data),
   });
 }

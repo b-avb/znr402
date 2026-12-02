@@ -424,3 +424,102 @@ export async function executeMintVaultDusdc(params: {
     mintedFormatted: "100.00",
   };
 }
+
+export async function executeMintTwinEoaDusdc(params: {
+  connection: Connection;
+  assets: FaucetRuntimeAssets;
+  eoaAgent: PublicKey;
+}): Promise<{
+  readonly signature: string | null;
+  readonly eoaTokenAccount: string;
+  readonly balanceRaw: string;
+  readonly balanceFormatted: string;
+}> {
+  const { connection, assets, eoaAgent } = params;
+  if (eoaAgent.equals(PublicKey.default) || !PublicKey.isOnCurve(eoaAgent.toBytes())) {
+    throw new Error("Twin .env EOA comparison wallet must be an on-curve Ed25519 address.");
+  }
+
+  await ensureFaucetAssetsOnChain(connection, assets);
+
+  const eoaAta = getAssociatedTokenAddressSync(assets.dusdcMint, eoaAgent);
+  const [authorityInfo, eoaSolInfo, eoaAtaInfo] =
+    await connection.getMultipleAccountsInfo(
+      [assets.authority.publicKey, eoaAgent, eoaAta],
+      "confirmed",
+    );
+
+  const currentAmount =
+    eoaAtaInfo && eoaAtaInfo.owner.equals(TOKEN_PROGRAM_ID)
+      ? decodeSplTokenAccount(eoaAtaInfo.data).amount
+      : 0n;
+  const mintNeeded =
+    currentAmount < FAUCET_DUSDC_MINT_AMOUNT
+      ? FAUCET_DUSDC_MINT_AMOUNT - currentAmount
+      : 0n;
+  const eoaLamports = eoaSolInfo?.lamports ?? 0;
+  const solNeeded = eoaLamports < 8_000_000 ? 12_000_000 - eoaLamports : 0;
+
+  if (mintNeeded === 0n && solNeeded === 0 && eoaAtaInfo) {
+    return {
+      signature: null,
+      eoaTokenAccount: eoaAta.toBase58(),
+      balanceRaw: currentAmount.toString(),
+      balanceFormatted: "100.00",
+    };
+  }
+
+  const authorityLamports = authorityInfo?.lamports ?? 0;
+  if (solNeeded > 0 && authorityLamports - solNeeded < FAUCET_MIN_RESERVE_LAMPORTS) {
+    throw new Error("Devnet faucet SOL reserve is temporarily low.");
+  }
+
+  const tx = new Transaction();
+  if (!eoaAtaInfo) {
+    tx.add(
+      createAssociatedTokenAccountIdempotentInstruction(
+        assets.authority.publicKey,
+        eoaAta,
+        eoaAgent,
+        assets.dusdcMint,
+        TOKEN_PROGRAM_ID,
+      ),
+    );
+  }
+  if (mintNeeded > 0n) {
+    tx.add(
+      createMintToInstruction(
+        assets.dusdcMint,
+        eoaAta,
+        assets.authority.publicKey,
+        mintNeeded,
+        [],
+        TOKEN_PROGRAM_ID,
+      ),
+    );
+  }
+  if (solNeeded > 0) {
+    tx.add(
+      SystemProgram.transfer({
+        fromPubkey: assets.authority.publicKey,
+        toPubkey: eoaAgent,
+        lamports: solNeeded,
+      }),
+    );
+  }
+
+  const signature = await sendAndConfirmTransaction(
+    connection,
+    tx,
+    [assets.authority],
+    { commitment: "confirmed" },
+  );
+  clearSolanaRpcReadCache();
+
+  return {
+    signature,
+    eoaTokenAccount: eoaAta.toBase58(),
+    balanceRaw: FAUCET_DUSDC_MINT_AMOUNT.toString(),
+    balanceFormatted: "100.00",
+  };
+}

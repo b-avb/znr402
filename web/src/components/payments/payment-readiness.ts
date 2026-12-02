@@ -24,6 +24,7 @@ export function resolvePaymentReadiness(input: {
   readonly vaultDusdcFormatted: string;
   readonly remainingDailyRaw: bigint | null;
   readonly sessionAgentAddress: string;
+  readonly expectedInlineMerchant?: string;
   readonly locale?: Locale;
 }): PaymentReadinessState {
   const {
@@ -34,6 +35,7 @@ export function resolvePaymentReadiness(input: {
     vaultDusdcFormatted,
     remainingDailyRaw,
     sessionAgentAddress,
+    expectedInlineMerchant,
     locale = DEFAULT_LOCALE,
   } = input;
 
@@ -86,6 +88,20 @@ export function resolvePaymentReadiness(input: {
       blocker: "policy-mismatch",
       statusDotClass: "bg-amber-400",
       statusText: r.policyCapBelow,
+    };
+  }
+
+  if (
+    expectedInlineMerchant &&
+    onChainPolicy !== null &&
+    !onChainPolicy.whitelist.some(
+      (pk) => pk.toBase58() === expectedInlineMerchant,
+    )
+  ) {
+    return {
+      blocker: "policy-mismatch",
+      statusDotClass: "bg-amber-400",
+      statusText: r.merchantNotAllowlisted,
     };
   }
 

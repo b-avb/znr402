@@ -9,7 +9,7 @@ const MAX_TRACKED_VAULTS = 500;
 
 export const socIncidentInputSchema = z.object({
   vaultPolicy: pubkeyStringSchema,
-  vector: z.enum(["drain-98", "rogue-recipient", "micro-burst"]),
+  vector: z.enum(["drain-98", "rogue-recipient", "micro-burst", "spl-bypass"]),
   defenseMode: z.enum(["validator-reject", "quarantine", "owner-resolution"]),
   outcome: z.enum([
     "blocked_in_consensus",
@@ -25,7 +25,7 @@ export const socIncidentInputSchema = z.object({
   txSignature: z.string().trim().max(128).nullable().optional(),
   quarantinePda: pubkeyStringSchema.nullable().optional(),
   scraperProvider: z
-    .enum(["firecrawl", "local-dom-extractor"])
+    .enum(["firecrawl", "direct-https-fetch", "local-dom-extractor"])
     .nullable()
     .optional(),
   summary: z.string().trim().min(1).max(240),
@@ -35,7 +35,7 @@ export interface SocIncidentRecord {
   readonly id: string;
   readonly createdAt: string;
   readonly vaultPolicy: string;
-  readonly vector: "drain-98" | "rogue-recipient" | "micro-burst";
+  readonly vector: "drain-98" | "rogue-recipient" | "micro-burst" | "spl-bypass";
   readonly defenseMode: "validator-reject" | "quarantine" | "owner-resolution";
   readonly outcome:
     | "blocked_in_consensus"
@@ -49,7 +49,11 @@ export interface SocIncidentRecord {
   readonly errorNumber: number | null;
   readonly txSignature: string | null;
   readonly quarantinePda: string | null;
-  readonly scraperProvider: "firecrawl" | "local-dom-extractor" | null;
+  readonly scraperProvider:
+    | "firecrawl"
+    | "direct-https-fetch"
+    | "local-dom-extractor"
+    | null;
   readonly summary: string;
 }
 

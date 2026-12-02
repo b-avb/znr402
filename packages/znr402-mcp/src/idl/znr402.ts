@@ -80,6 +80,40 @@ export type Znr402 = {
       ]
     },
     {
+      "name": "closePaymentReceipt",
+      "discriminator": [
+        192,
+        42,
+        180,
+        252,
+        51,
+        166,
+        11,
+        158
+      ],
+      "accounts": [
+        {
+          "name": "owner",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "vaultPolicy"
+          ]
+        },
+        {
+          "name": "vaultPolicy",
+          "relations": [
+            "paymentReceipt"
+          ]
+        },
+        {
+          "name": "paymentReceipt",
+          "writable": true
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "closeQuarantine",
       "discriminator": [
         102,
@@ -218,10 +252,7 @@ export type Znr402 = {
         },
         {
           "name": "vaultPolicy",
-          "writable": true,
-          "relations": [
-            "whitelistEntry"
-          ]
+          "writable": true
         },
         {
           "name": "vaultAuthority",
@@ -302,8 +333,7 @@ export type Znr402 = {
           }
         },
         {
-          "name": "tokenProgram",
-          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+          "name": "tokenProgram"
         },
         {
           "name": "systemProgram",
@@ -312,36 +342,9 @@ export type Znr402 = {
         {
           "name": "whitelistEntry",
           "docs": [
-            "Optional scalable `WhitelistEntry` PDA (`O(1)` lookup, unlimited recipients).",
-            "When omitted, falls back to the legacy inline `vault_policy.whitelist` Vec."
+            "Validated in handler for program ownership, discriminator, `vault_policy` match, and canonical PDA seeds."
           ],
-          "optional": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  119,
-                  104,
-                  105,
-                  116,
-                  101,
-                  108,
-                  105,
-                  115,
-                  116
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "vaultPolicy"
-              },
-              {
-                "kind": "account",
-                "path": "recipient"
-              }
-            ]
-          }
+          "optional": true
         }
       ],
       "args": [
@@ -479,8 +482,7 @@ export type Znr402 = {
           }
         },
         {
-          "name": "tokenProgram",
-          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+          "name": "tokenProgram"
         },
         {
           "name": "systemProgram",
@@ -539,13 +541,40 @@ export type Znr402 = {
         },
         {
           "name": "vaultPolicy",
-          "writable": true,
-          "relations": [
-            "whitelistEntry"
-          ]
+          "writable": true
         },
         {
           "name": "whitelistEntry",
+          "docs": [
+            "canonical PDA verification, and `vault_policy` match before closing to `owner`."
+          ],
+          "writable": true
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "resetDailyWindow",
+      "discriminator": [
+        72,
+        25,
+        60,
+        144,
+        31,
+        67,
+        66,
+        106
+      ],
+      "accounts": [
+        {
+          "name": "owner",
+          "signer": true,
+          "relations": [
+            "vaultPolicy"
+          ]
+        },
+        {
+          "name": "vaultPolicy",
           "writable": true
         }
       ],
@@ -626,8 +655,7 @@ export type Znr402 = {
           "writable": true
         },
         {
-          "name": "tokenProgram",
-          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+          "name": "tokenProgram"
         },
         {
           "name": "paymentReceipt",
@@ -758,6 +786,80 @@ export type Znr402 = {
       ]
     },
     {
+      "name": "upsertWhitelistCap",
+      "discriminator": [
+        87,
+        176,
+        112,
+        212,
+        38,
+        58,
+        222,
+        56
+      ],
+      "accounts": [
+        {
+          "name": "owner",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "vaultPolicy"
+          ]
+        },
+        {
+          "name": "vaultPolicy",
+          "writable": true
+        },
+        {
+          "name": "whitelistEntry",
+          "docs": [
+            "or updated in-place if 89B v2."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  119,
+                  104,
+                  105,
+                  116,
+                  101,
+                  108,
+                  105,
+                  115,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "vaultPolicy"
+              },
+              {
+                "kind": "arg",
+                "path": "recipient"
+              }
+            ]
+          }
+        },
+        {
+          "name": "systemProgram",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "recipient",
+          "type": "pubkey"
+        },
+        {
+          "name": "maxPerTx",
+          "type": "u64"
+        }
+      ]
+    },
+    {
       "name": "withdrawOwner",
       "discriminator": [
         229,
@@ -820,8 +922,7 @@ export type Znr402 = {
           "writable": true
         },
         {
-          "name": "tokenProgram",
-          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+          "name": "tokenProgram"
         }
       ],
       "args": [
@@ -888,6 +989,19 @@ export type Znr402 = {
   ],
   "events": [
     {
+      "name": "dailyWindowReset",
+      "discriminator": [
+        104,
+        188,
+        32,
+        215,
+        123,
+        172,
+        156,
+        229
+      ]
+    },
+    {
       "name": "ownerWithdrawn",
       "discriminator": [
         61,
@@ -898,6 +1012,19 @@ export type Znr402 = {
         148,
         131,
         143
+      ]
+    },
+    {
+      "name": "paymentReceiptClosed",
+      "discriminator": [
+        173,
+        157,
+        135,
+        124,
+        130,
+        118,
+        36,
+        27
       ]
     },
     {
@@ -976,6 +1103,19 @@ export type Znr402 = {
         71,
         3,
         75
+      ]
+    },
+    {
+      "name": "whitelistCapUpdated",
+      "discriminator": [
+        11,
+        92,
+        233,
+        42,
+        139,
+        51,
+        90,
+        74
       ]
     },
     {
@@ -1163,9 +1303,53 @@ export type Znr402 = {
       "code": 6028,
       "name": "invalidQuarantineReason",
       "msg": "Quarantine reason cannot be empty or whitespace-only."
+    },
+    {
+      "code": 6029,
+      "name": "exceedsMerchantCap",
+      "msg": "Blocked by ZNR402: amount exceeds per-merchant spending cap."
+    },
+    {
+      "code": 6030,
+      "name": "receiptVaultMismatch",
+      "msg": "Payment receipt does not belong to this vault policy."
+    },
+    {
+      "code": 6031,
+      "name": "invalidWhitelistAccount",
+      "msg": "Provided whitelist entry account is invalid or corrupted."
+    },
+    {
+      "code": 6032,
+      "name": "missingTokenMint",
+      "msg": "Token-2022 transfers require the vault token_mint account in remaining_accounts."
     }
   ],
   "types": [
+    {
+      "name": "dailyWindowReset",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "vaultPolicy",
+            "type": "pubkey"
+          },
+          {
+            "name": "owner",
+            "type": "pubkey"
+          },
+          {
+            "name": "previousSpent",
+            "type": "u64"
+          },
+          {
+            "name": "timestamp",
+            "type": "i64"
+          }
+        ]
+      }
+    },
     {
       "name": "ownerWithdrawn",
       "type": {
@@ -1239,6 +1423,43 @@ export type Znr402 = {
           {
             "name": "bump",
             "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "paymentReceiptClosed",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "vaultPolicy",
+            "type": "pubkey"
+          },
+          {
+            "name": "owner",
+            "type": "pubkey"
+          },
+          {
+            "name": "receipt",
+            "type": "pubkey"
+          },
+          {
+            "name": "invoiceHash",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "lamportsReclaimed",
+            "type": "u64"
+          },
+          {
+            "name": "timestamp",
+            "type": "i64"
           }
         ]
       }
@@ -1568,6 +1789,38 @@ export type Znr402 = {
       }
     },
     {
+      "name": "whitelistCapUpdated",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "vaultPolicy",
+            "type": "pubkey"
+          },
+          {
+            "name": "owner",
+            "type": "pubkey"
+          },
+          {
+            "name": "recipient",
+            "type": "pubkey"
+          },
+          {
+            "name": "whitelistEntry",
+            "type": "pubkey"
+          },
+          {
+            "name": "maxPerTx",
+            "type": "u64"
+          },
+          {
+            "name": "timestamp",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
       "name": "whitelistEntry",
       "type": {
         "kind": "struct",
@@ -1587,6 +1840,14 @@ export type Znr402 = {
           {
             "name": "bump",
             "type": "u8"
+          },
+          {
+            "name": "maxPerTx",
+            "docs": [
+              "Optional per-merchant spending ceiling in base token units.",
+              "`0` inherits `vault_policy.max_per_tx`; `> 0` enforces `amount <= max_per_tx` per merchant."
+            ],
+            "type": "u64"
           }
         ]
       }

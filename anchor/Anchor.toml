@@ -12,6 +12,9 @@ znr402 = "3LPrRgo2DqCa7BC3aBBn37QRMHURofcpY2svJ2H5LUWB"
 [programs.devnet]
 znr402 = "3LPrRgo2DqCa7BC3aBBn37QRMHURofcpY2svJ2H5LUWB"
 
+[programs.mainnet]
+znr402 = "3LPrRgo2DqCa7BC3aBBn37QRMHURofcpY2svJ2H5LUWB"
+
 [registry]
 url = "https://api.apr.dev"
 
@@ -20,4 +23,5 @@ cluster = "Localnet"
 wallet = "~/.config/solana/id.json"
 
 [scripts]
-test = "npx ts-mocha -p ./tsconfig.json -t 1000000 tests/**/*.ts"
+test = "NODE_OPTIONS='--no-experimental-strip-types' npx ts-mocha -p ./tsconfig.json -t 1000000 tests/**/*.ts"
+

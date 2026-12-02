@@ -28,9 +28,11 @@ import {
 } from "@/lib/rpc-resilience";
 import {
   type DecodedVaultPolicy,
+  buildClosePaymentReceiptInstruction,
   buildCloseQuarantineInstruction,
   buildCreateAssociatedTokenAccountIdempotentInstruction,
   buildInitializeVaultInstruction,
+  buildResetDailyWindowInstruction,
   buildResolveQuarantineInstruction,
   buildSetFreezeInstruction,
   buildUpdatePolicyInstruction,
@@ -60,6 +62,8 @@ export type VaultActionKind =
   | "initialize"
   | "faucet"
   | "freeze"
+  | "reset-window"
+  | "reclaim-receipt"
   | "policy"
   | "withdraw"
   | "quarantine";
@@ -105,9 +109,14 @@ export interface VaultControlContextValue {
   readonly initializeVault: (override?: Partial<PolicyDraftInput>) => Promise<void>;
   readonly mintJudgeDusdc: () => Promise<void>;
   readonly setVaultFreeze: (nextFrozen: boolean) => Promise<string | null>;
+  readonly resetDailyWindow?: () => Promise<string | null>;
+  readonly closePaymentReceipt?: (receiptPda: PublicKey) => Promise<string | null>;
   readonly updateVaultPolicy: (input: PolicyDraftInput) => Promise<void>;
   readonly withdrawToOwner: (amountRaw: bigint) => Promise<void>;
   readonly resolveQuarantine: (input: ResolveQuarantineInput) => Promise<string | null>;
+  readonly atomicOverrideQuarantine?: (
+    input: ResolveQuarantineInput,
+  ) => Promise<string | null>;
   readonly closeQuarantine: (quarantinePda: PublicKey) => Promise<string | null>;
 }
 
@@ -554,6 +563,46 @@ export function VaultControlProvider({
     [ownerPublicKey, vaultPreview, runOwnerTxAction, va],
   );
 
+  const resetDailyWindow = useCallback(async (): Promise<string | null> => {
+    if (!ownerPublicKey || !vaultPreview) {
+      return null;
+    }
+    return runOwnerTxAction(
+      "reset-window",
+      va.dailyWindowReset,
+      () =>
+        new Transaction().add(
+          buildResetDailyWindowInstruction({
+            owner: ownerPublicKey,
+            vaultPolicy: new PublicKey(vaultPreview.vaultPolicy),
+            programId: PUBLIC_APP_CONFIG.aegisProgramId,
+          }),
+        ),
+    );
+  }, [ownerPublicKey, vaultPreview, runOwnerTxAction, va]);
+
+  const closePaymentReceipt = useCallback(
+    async (receiptPda: PublicKey): Promise<string | null> => {
+      if (!ownerPublicKey || !vaultPreview) {
+        return null;
+      }
+      return runOwnerTxAction(
+        "reclaim-receipt",
+        va.receiptClosed,
+        () =>
+          new Transaction().add(
+            buildClosePaymentReceiptInstruction({
+              owner: ownerPublicKey,
+              vaultPolicy: new PublicKey(vaultPreview.vaultPolicy),
+              paymentReceipt: receiptPda,
+              programId: PUBLIC_APP_CONFIG.aegisProgramId,
+            }),
+          ),
+      );
+    },
+    [ownerPublicKey, vaultPreview, runOwnerTxAction, va],
+  );
+
   const updateVaultPolicy = useCallback(
     async (input: PolicyDraftInput) => {
       if (!ownerPublicKey || !vaultPreview) {
@@ -663,6 +712,78 @@ export function VaultControlProvider({
     [ownerPublicKey, vaultPreview, onChainPolicy, runOwnerTxAction, va],
   );
 
+  const atomicOverrideQuarantine = useCallback(
+    async (input: ResolveQuarantineInput): Promise<string | null> => {
+      if (!ownerPublicKey || !vaultPreview || !onChainPolicy) {
+        return null;
+      }
+      const vaultPolicyPk = new PublicKey(vaultPreview.vaultPolicy);
+      const vaultAuthorityPk = new PublicKey(vaultPreview.vaultAuthority);
+      const wasFrozen = onChainPolicy.isFrozen;
+
+      return runOwnerTxAction(
+        "quarantine",
+        va.atomicZeroSlotOverride,
+        () => {
+          const destinationAta = deriveAssociatedTokenAddress(
+            input.proposedRecipient,
+            onChainPolicy.tokenMint,
+          );
+          const tx = new Transaction();
+          if (wasFrozen) {
+            tx.add(
+              buildSetFreezeInstruction({
+                owner: ownerPublicKey,
+                vaultPolicy: vaultPolicyPk,
+                isFrozen: false,
+                programId: PUBLIC_APP_CONFIG.aegisProgramId,
+              }),
+            );
+          }
+          tx.add(
+            buildCreateAssociatedTokenAccountIdempotentInstruction({
+              payer: ownerPublicKey,
+              associatedToken: destinationAta,
+              owner: input.proposedRecipient,
+              mint: onChainPolicy.tokenMint,
+            }),
+            buildResolveQuarantineInstruction({
+              owner: ownerPublicKey,
+              vaultPolicy: vaultPolicyPk,
+              vaultAuthority: vaultAuthorityPk,
+              vaultTokenAccount: onChainPolicy.vaultTokenAccount,
+              quarantineRequest: input.quarantinePda,
+              destinationTokenAccount: destinationAta,
+              approve: true,
+              freezeAgentOnReject: false,
+              paymentReceipt: input.paymentReceipt,
+              invoiceHash: input.invoiceHash,
+              programId: PUBLIC_APP_CONFIG.aegisProgramId,
+            }),
+            buildCloseQuarantineInstruction({
+              owner: ownerPublicKey,
+              vaultPolicy: vaultPolicyPk,
+              quarantineRequest: input.quarantinePda,
+              programId: PUBLIC_APP_CONFIG.aegisProgramId,
+            }),
+          );
+          if (wasFrozen) {
+            tx.add(
+              buildSetFreezeInstruction({
+                owner: ownerPublicKey,
+                vaultPolicy: vaultPolicyPk,
+                isFrozen: true,
+                programId: PUBLIC_APP_CONFIG.aegisProgramId,
+              }),
+            );
+          }
+          return tx;
+        },
+      );
+    },
+    [ownerPublicKey, vaultPreview, onChainPolicy, runOwnerTxAction, va],
+  );
+
   const closeQuarantine = useCallback(
     async (quarantinePda: PublicKey): Promise<string | null> => {
       if (!ownerPublicKey || !vaultPreview) {
@@ -726,9 +847,12 @@ export function VaultControlProvider({
       initializeVault,
       mintJudgeDusdc,
       setVaultFreeze,
+      resetDailyWindow,
+      closePaymentReceipt,
       updateVaultPolicy,
       withdrawToOwner,
       resolveQuarantine,
+      atomicOverrideQuarantine,
       closeQuarantine,
     }),
     [
@@ -750,9 +874,12 @@ export function VaultControlProvider({
       initializeVault,
       mintJudgeDusdc,
       setVaultFreeze,
+      resetDailyWindow,
+      closePaymentReceipt,
       updateVaultPolicy,
       withdrawToOwner,
       resolveQuarantine,
+      atomicOverrideQuarantine,
       closeQuarantine,
     ],
   );

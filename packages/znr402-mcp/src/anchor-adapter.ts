@@ -2,6 +2,7 @@ import * as anchorPkg from "@coral-xyz/anchor";
 import type { BN, Program } from "@coral-xyz/anchor";
 import {
   ASSOCIATED_TOKEN_PROGRAM_ID,
+  TOKEN_2022_PROGRAM_ID,
   TOKEN_PROGRAM_ID,
   createAssociatedTokenAccountIdempotentInstruction,
   createTransferInstruction,
@@ -21,6 +22,8 @@ import { deriveWhitelistEntryPda, toPublicKey } from "./pda.js";
 import { redactSecrets, safeStringify } from "./security.js";
 import {
   WHITELIST_ENTRY_DISCRIMINATOR,
+  WHITELIST_ENTRY_DISCRIMINATOR_BASE58,
+  WHITELIST_ENTRY_LEGACY_SPACE,
   WHITELIST_ENTRY_SPACE,
   ZNR402_PROGRAM_ID,
   ZnrOnChainError,
@@ -70,6 +73,10 @@ const FALLBACK_ZNR_ERRORS: Readonly<Record<number, string>> = {
   6026: "WhitelistVaultMismatch",
   6027: "InvoiceAlreadySettled",
   6028: "InvalidQuarantineReason",
+  6029: "ExceedsMerchantCap",
+  6030: "ReceiptVaultMismatch",
+  6031: "InvalidWhitelistAccount",
+  6032: "MissingTokenMint",
 };
 
 function toPascalCaseErrorName(name: string): string {
@@ -99,6 +106,7 @@ function buildIdlErrorMap(): Map<number, { name: string; msg?: string }> {
 
 const IDL_ERROR_MAP = buildIdlErrorMap();
 const TOKEN_PROGRAM_BASE58 = TOKEN_PROGRAM_ID.toBase58();
+const TOKEN_2022_PROGRAM_BASE58 = TOKEN_2022_PROGRAM_ID.toBase58();
 const SYSTEM_PROGRAM_BASE58 = SystemProgram.programId.toBase58();
 
 function bnToBigInt(value: BN | bigint | number | string): bigint {
@@ -270,7 +278,9 @@ export function parseSolanaError(
 
   const hasTokenProgramFailure =
     combinedText.includes(`Program ${TOKEN_PROGRAM_BASE58} failed`) ||
-    combinedText.includes(`Program ${TOKEN_PROGRAM_BASE58} invoke`);
+    combinedText.includes(`Program ${TOKEN_PROGRAM_BASE58} invoke`) ||
+    combinedText.includes(`Program ${TOKEN_2022_PROGRAM_BASE58} failed`) ||
+    combinedText.includes(`Program ${TOKEN_2022_PROGRAM_BASE58} invoke`);
   const hasSystemProgramFailure = combinedText.includes(
     `Program ${SYSTEM_PROGRAM_BASE58} failed`,
   );
@@ -751,21 +761,34 @@ export class AnchorZnrProgramAdapter implements Znr402ProgramAdapter {
     }
   }
 
-  async hasValidWhitelistEntry(
+  async resolveTokenProgram(tokenOrMintAddress: PublicKey): Promise<PublicKey> {
+    const pk = toPublicKey(tokenOrMintAddress, "tokenOrMintAddress");
+    try {
+      const info = await this.connection.getAccountInfo(pk);
+      if (info && info.owner.equals(TOKEN_2022_PROGRAM_ID)) {
+        return TOKEN_2022_PROGRAM_ID;
+      }
+      return TOKEN_PROGRAM_ID;
+    } catch {
+      return TOKEN_PROGRAM_ID;
+    }
+  }
+
+  async getWhitelistEntryInfo(
     address: PublicKey,
     expectedVaultPolicy?: PublicKey,
     expectedRecipient?: PublicKey,
-  ): Promise<boolean> {
+  ): Promise<{ valid: boolean; maxPerTx: bigint }> {
     const addressPk = toPublicKey(address, "address");
     try {
       const info = await this.connection.getAccountInfo(addressPk);
       if (
         info === null ||
         !info.owner.equals(this.programId) ||
-        info.data.length < WHITELIST_ENTRY_SPACE ||
+        info.data.length < WHITELIST_ENTRY_LEGACY_SPACE ||
         !hasWhitelistEntryDiscriminator(info.data)
       ) {
-        return false;
+        return { valid: false, maxPerTx: 0n };
       }
 
       const storedPolicy = new PublicKey(info.data.subarray(8, 40));
@@ -774,18 +797,18 @@ export class AnchorZnrProgramAdapter implements Znr402ProgramAdapter {
         storedPolicy.equals(PublicKey.default) ||
         storedRecipient.equals(PublicKey.default)
       ) {
-        return false;
+        return { valid: false, maxPerTx: 0n };
       }
 
       if (expectedVaultPolicy !== undefined) {
         if (!storedPolicy.equals(toPublicKey(expectedVaultPolicy, "vaultPolicy"))) {
-          return false;
+          return { valid: false, maxPerTx: 0n };
         }
       }
 
       if (expectedRecipient !== undefined) {
         if (!storedRecipient.equals(toPublicKey(expectedRecipient, "recipient"))) {
-          return false;
+          return { valid: false, maxPerTx: 0n };
         }
       }
 
@@ -795,16 +818,39 @@ export class AnchorZnrProgramAdapter implements Znr402ProgramAdapter {
         this.programId,
       );
       if (!expectedPda.address.equals(addressPk)) {
-        return false;
+        return { valid: false, maxPerTx: 0n };
       }
       if (info.data[80] !== expectedPda.bump) {
-        return false;
+        return { valid: false, maxPerTx: 0n };
       }
 
-      return true;
+      let maxPerTx = 0n;
+      if (info.data.length >= WHITELIST_ENTRY_SPACE) {
+        const view = new DataView(
+          info.data.buffer,
+          info.data.byteOffset + 81,
+          8,
+        );
+        maxPerTx = view.getBigUint64(0, true);
+      }
+
+      return { valid: true, maxPerTx };
     } catch (err: unknown) {
       throw parseSolanaError(err, undefined, this.rpcUrl);
     }
+  }
+
+  async hasValidWhitelistEntry(
+    address: PublicKey,
+    expectedVaultPolicy?: PublicKey,
+    expectedRecipient?: PublicKey,
+  ): Promise<boolean> {
+    const info = await this.getWhitelistEntryInfo(
+      address,
+      expectedVaultPolicy,
+      expectedRecipient,
+    );
+    return info.valid;
   }
 
   async fetchWhitelistEntries(vaultPolicy: PublicKey): Promise<PublicKey[]> {
@@ -814,7 +860,12 @@ export class AnchorZnrProgramAdapter implements Znr402ProgramAdapter {
         this.programId,
         {
           filters: [
-            { dataSize: WHITELIST_ENTRY_SPACE },
+            {
+              memcmp: {
+                offset: 0,
+                bytes: WHITELIST_ENTRY_DISCRIMINATOR_BASE58,
+              },
+            },
             {
               memcmp: {
                 offset: 8,
@@ -829,7 +880,7 @@ export class AnchorZnrProgramAdapter implements Znr402ProgramAdapter {
       for (const { pubkey, account } of accounts) {
         if (
           !account.owner.equals(this.programId) ||
-          account.data.length < WHITELIST_ENTRY_SPACE ||
+          account.data.length < WHITELIST_ENTRY_LEGACY_SPACE ||
           !hasWhitelistEntryDiscriminator(account.data)
         ) {
           continue;
@@ -875,6 +926,7 @@ export class AnchorZnrProgramAdapter implements Znr402ProgramAdapter {
     resourceUri: string;
     createMissingAta?: boolean;
     mint?: PublicKey;
+    tokenProgram?: PublicKey;
     whitelistEntry?: PublicKey | null;
   }): Promise<{ signature: string }> {
     try {
@@ -899,6 +951,10 @@ export class AnchorZnrProgramAdapter implements Znr402ProgramAdapter {
       );
       const mint =
         params.mint !== undefined ? toPublicKey(params.mint, "mint") : undefined;
+      const effectiveTokenProgram =
+        params.tokenProgram !== undefined
+          ? toPublicKey(params.tokenProgram, "tokenProgram")
+          : TOKEN_PROGRAM_ID;
       const whitelistEntry =
         params.whitelistEntry != null
           ? toPublicKey(params.whitelistEntry, "whitelistEntry")
@@ -910,7 +966,7 @@ export class AnchorZnrProgramAdapter implements Znr402ProgramAdapter {
           mint,
           recipient,
           true,
-          TOKEN_PROGRAM_ID,
+          effectiveTokenProgram,
           ASSOCIATED_TOKEN_PROGRAM_ID,
         );
         if (!destinationTokenAccount.equals(canonicalAta)) {
@@ -925,7 +981,7 @@ export class AnchorZnrProgramAdapter implements Znr402ProgramAdapter {
             destinationTokenAccount,
             recipient,
             mint,
-            TOKEN_PROGRAM_ID,
+            effectiveTokenProgram,
             ASSOCIATED_TOKEN_PROGRAM_ID,
           ),
         );
@@ -938,7 +994,7 @@ export class AnchorZnrProgramAdapter implements Znr402ProgramAdapter {
       const settlementCommitment = resolveSettlementCommitment(
         this.connection.commitment,
       );
-      const signature = await executeMethod(
+      let builder = executeMethod(
         new AnchorBN(params.amount.toString(10)),
         Array.from(params.invoiceHashBytes),
         params.resourceUri,
@@ -951,16 +1007,22 @@ export class AnchorZnrProgramAdapter implements Znr402ProgramAdapter {
           recipient,
           destinationTokenAccount,
           paymentReceipt,
-          tokenProgram: TOKEN_PROGRAM_ID,
+          tokenProgram: effectiveTokenProgram,
           systemProgram: SystemProgram.programId,
           whitelistEntry,
         })
-        .preInstructions(preInstructions)
-        .signers([signer])
-        .rpc({
-          commitment: settlementCommitment,
-          preflightCommitment: settlementCommitment,
-        });
+        .preInstructions(preInstructions);
+
+      if (effectiveTokenProgram.equals(TOKEN_2022_PROGRAM_ID) && mint) {
+        builder = builder.remainingAccounts([
+          { pubkey: mint, isWritable: false, isSigner: false },
+        ]);
+      }
+
+      const signature = await builder.signers([signer]).rpc({
+        commitment: settlementCommitment,
+        preflightCommitment: settlementCommitment,
+      });
 
       return { signature };
     } catch (err: unknown) {

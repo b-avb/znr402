@@ -11,10 +11,10 @@ import {
 import { confirmTransactionSafely } from "@/lib/rpc-resilience";
 import {
   type DecodedVaultPolicy,
-  SPL_TOKEN_PROGRAM_ID,
   decodeSplTokenAccount,
   decodeVaultPolicyAccount,
   deriveAssociatedTokenAddress,
+  isSupportedSplTokenProgram,
 } from "@/lib/vault-codec";
 import type {
   SignableSolanaTransaction,
@@ -100,6 +100,42 @@ export async function requestMintJudgeDusdc(params: {
   return json.signature ?? null;
 }
 
+export async function requestMintTwinEoaDusdc(params: {
+  ownerAddress: string;
+  eoaAddress: string;
+}): Promise<{
+  readonly signature: string | null;
+  readonly eoaTokenAccount: string;
+  readonly balanceRaw: bigint;
+}> {
+  const res = await fetch("/api/faucet", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      mode: "mint-eoa-dusdc",
+      ownerAddress: params.ownerAddress,
+      eoaAddress: params.eoaAddress,
+    }),
+  });
+  const json = (await res.json()) as {
+    ok?: boolean;
+    signature?: string | null;
+    eoaTokenAccount?: string;
+    balanceRaw?: string;
+    error?: string;
+  };
+  if (!res.ok || !json.ok || !json.eoaTokenAccount) {
+    throw new Error(
+      json.error ?? "Failed to fund Twin .env EOA wallet on Devnet.",
+    );
+  }
+  return {
+    signature: json.signature ?? null,
+    eoaTokenAccount: json.eoaTokenAccount,
+    balanceRaw: json.balanceRaw ? BigInt(json.balanceRaw) : 100_000_000n,
+  };
+}
+
 export async function fetchVaultOnChainSnapshot(params: {
   connection: Connection;
   ownerPublicKey: PublicKey;
@@ -122,7 +158,7 @@ export async function fetchVaultOnChainSnapshot(params: {
       ? decodeVaultPolicyAccount(policyInfo.data)
       : null;
   const vaultDusdcRaw =
-    vaultTokenInfo && vaultTokenInfo.owner.equals(SPL_TOKEN_PROGRAM_ID)
+    vaultTokenInfo && isSupportedSplTokenProgram(vaultTokenInfo.owner)
       ? decodeSplTokenAccount(vaultTokenInfo.data).amount
       : null;
 
@@ -140,7 +176,7 @@ export async function fetchVaultOnChainSnapshot(params: {
       "confirmed",
     );
     ownerDusdcRaw =
-      ownerAtaInfo && ownerAtaInfo.owner.equals(SPL_TOKEN_PROGRAM_ID)
+      ownerAtaInfo && isSupportedSplTokenProgram(ownerAtaInfo.owner)
         ? decodeSplTokenAccount(ownerAtaInfo.data).amount
         : 0n;
   }
@@ -185,7 +221,7 @@ export function subscribeVaultOnChainAccounts(params: {
       params.connection.onAccountChange(
         vaultTokenPk,
         (info) => {
-          if (!info.owner.equals(SPL_TOKEN_PROGRAM_ID)) {
+          if (!isSupportedSplTokenProgram(info.owner)) {
             return;
           }
           try {

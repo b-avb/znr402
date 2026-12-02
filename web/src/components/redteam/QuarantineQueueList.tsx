@@ -17,11 +17,13 @@ export interface QuarantineQueueListProps {
   readonly canSignOwner: boolean;
   readonly busy: boolean;
   readonly voiceListening?: boolean;
+  readonly isFrozen?: boolean;
   readonly onResolve: (
     item: OnChainQuarantineItem,
     approve: boolean,
     freezeAgentOnReject: boolean,
   ) => void;
+  readonly onAtomicOverride?: (item: OnChainQuarantineItem) => void;
   readonly onVoiceKillSwitch?: (item: OnChainQuarantineItem) => void;
   readonly onClose: (item: OnChainQuarantineItem) => void;
 }
@@ -31,7 +33,9 @@ export function QuarantineQueueList({
   canSignOwner,
   busy,
   voiceListening = false,
+  isFrozen = false,
   onResolve,
+  onAtomicOverride,
   onVoiceKillSwitch,
   onClose,
 }: QuarantineQueueListProps) {
@@ -124,7 +128,7 @@ export function QuarantineQueueList({
                       >
                         {q.reject}
                       </Button>
-                      {onVoiceKillSwitch ? (
+                      {onVoiceKillSwitch && !isFrozen ? (
                         <Button
                           variant="ghost"
                           size="sm"
@@ -138,10 +142,20 @@ export function QuarantineQueueList({
                             : q.voiceKillSwitch}
                         </Button>
                       ) : null}
+                      {onAtomicOverride ? (
+                        <Button
+                          variant={isFrozen ? "secondary" : "ghost"}
+                          size="sm"
+                          disabled={busy || voiceListening}
+                          onClick={() => onAtomicOverride(item)}
+                        >
+                          {q.atomicZeroSlotOverride}
+                        </Button>
+                      ) : null}
                       <Button
                         variant="ghost"
                         size="sm"
-                        disabled={busy || voiceListening}
+                        disabled={busy || voiceListening || isFrozen}
                         onClick={() => onResolve(item, true, false)}
                       >
                         {q.approveOverride}

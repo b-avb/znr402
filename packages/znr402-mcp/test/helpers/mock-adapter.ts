@@ -70,7 +70,7 @@ export class MockZnrProgramAdapter implements Znr402ProgramAdapter {
   private readonly existingAccounts = new Set<string>();
   private readonly validWhitelistEntries = new Map<
     string,
-    { vaultPolicy: PublicKey; recipient: PublicKey }
+    { vaultPolicy: PublicKey; recipient: PublicKey; maxPerTx: bigint }
   >();
   readonly receipts = new Map<string, MockReceiptRecord>();
   readonly quarantines = new Map<string, MockQuarantineRecord>();
@@ -158,7 +158,11 @@ export class MockZnrProgramAdapter implements Znr402ProgramAdapter {
     this.existingAccounts.add(address.toBase58());
   }
 
-  seedWhitelistEntry(vaultPolicy: PublicKey, recipient: PublicKey): PublicKey {
+  seedWhitelistEntry(
+    vaultPolicy: PublicKey,
+    recipient: PublicKey,
+    maxPerTx = 0n,
+  ): PublicKey {
     const pda = deriveWhitelistEntryPda(
       vaultPolicy,
       recipient,
@@ -168,6 +172,7 @@ export class MockZnrProgramAdapter implements Znr402ProgramAdapter {
     this.validWhitelistEntries.set(pda.toBase58(), {
       vaultPolicy,
       recipient,
+      maxPerTx,
     });
     return pda;
   }
@@ -222,22 +227,35 @@ export class MockZnrProgramAdapter implements Znr402ProgramAdapter {
     return this.existingAccounts.has(address.toBase58());
   }
 
+  async getWhitelistEntryInfo(
+    address: PublicKey,
+    expectedVaultPolicy?: PublicKey,
+    expectedRecipient?: PublicKey,
+  ): Promise<{ valid: boolean; maxPerTx: bigint }> {
+    const rec = this.validWhitelistEntries.get(address.toBase58());
+    if (!rec) {
+      return { valid: false, maxPerTx: 0n };
+    }
+    if (expectedVaultPolicy && !rec.vaultPolicy.equals(expectedVaultPolicy)) {
+      return { valid: false, maxPerTx: 0n };
+    }
+    if (expectedRecipient && !rec.recipient.equals(expectedRecipient)) {
+      return { valid: false, maxPerTx: 0n };
+    }
+    return { valid: true, maxPerTx: rec.maxPerTx };
+  }
+
   async hasValidWhitelistEntry(
     address: PublicKey,
     expectedVaultPolicy?: PublicKey,
     expectedRecipient?: PublicKey,
   ): Promise<boolean> {
-    const rec = this.validWhitelistEntries.get(address.toBase58());
-    if (!rec) {
-      return false;
-    }
-    if (expectedVaultPolicy && !rec.vaultPolicy.equals(expectedVaultPolicy)) {
-      return false;
-    }
-    if (expectedRecipient && !rec.recipient.equals(expectedRecipient)) {
-      return false;
-    }
-    return true;
+    const info = await this.getWhitelistEntryInfo(
+      address,
+      expectedVaultPolicy,
+      expectedRecipient,
+    );
+    return info.valid;
   }
 
   async fetchWhitelistEntries(vaultPolicy: PublicKey): Promise<PublicKey[]> {
@@ -397,9 +415,11 @@ export class MockZnrProgramAdapter implements Znr402ProgramAdapter {
         vector: "program",
       });
     }
-    const hasWhitelistPda =
-      params.whitelistEntry != null &&
-      this.validWhitelistEntries.has(params.whitelistEntry.toBase58());
+    const wlRec =
+      params.whitelistEntry != null
+        ? this.validWhitelistEntries.get(params.whitelistEntry.toBase58())
+        : undefined;
+    const hasWhitelistPda = wlRec !== undefined;
     if (
       !hasWhitelistPda &&
       !policy.whitelist.some((w) => w.equals(params.recipient))
@@ -408,6 +428,15 @@ export class MockZnrProgramAdapter implements Znr402ProgramAdapter {
         errorCode: "RecipientNotWhitelisted",
         errorNumber: 6008,
         message: "Blocked by ZNR402: recipient is not in the vault allowlist.",
+        vector: "program",
+      });
+    }
+    if (wlRec && wlRec.maxPerTx > 0n && params.amount > wlRec.maxPerTx) {
+      throw new ZnrOnChainError({
+        errorCode: "ExceedsMerchantCap",
+        errorNumber: 6029,
+        message:
+          "Blocked by ZNR402: amount exceeds per-merchant spending cap.",
         vector: "program",
       });
     }

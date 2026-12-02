@@ -1,6 +1,8 @@
 use anchor_lang::prelude::*;
 use anchor_lang::system_program::{self, Allocate, Assign, Transfer as SystemTransfer};
-use anchor_spl::token::{self, Token, TokenAccount};
+use anchor_spl::token;
+use anchor_spl::token_2022;
+use anchor_spl::token_interface::{TokenAccount, TokenInterface};
 
 use crate::constants::{SEED_VAULT_AUTHORITY, SEED_X402_RECEIPT};
 use crate::errors::ZnrError;
@@ -30,7 +32,7 @@ pub struct ResolveQuarantine<'info> {
         mut,
         address = vault_policy.vault_token_account @ ZnrError::InvalidVaultTokenAccount
     )]
-    pub vault_token_account: Box<Account<'info, TokenAccount>>,
+    pub vault_token_account: Box<InterfaceAccount<'info, TokenAccount>>,
 
     #[account(
         mut,
@@ -43,7 +45,7 @@ pub struct ResolveQuarantine<'info> {
     #[account(mut)]
     pub destination_token_account: UncheckedAccount<'info>,
 
-    pub token_program: Program<'info, Token>,
+    pub token_program: Interface<'info, TokenInterface>,
 
     /// CHECK: Initialized manually via invoke_signed ONLY when `approve == true`.
     #[account(
@@ -59,8 +61,8 @@ pub struct ResolveQuarantine<'info> {
 /// Out-of-Band resolution by the isolated human `owner` key (immune to Self-Approval Bypass).
 /// Either approves and releases the quarantined payment (atomically initializing a `PaymentReceipt` PDA
 /// to prevent `invoice_hash` replay/double-spend, `R1-C1`), or rejects and optionally freezes the agent.
-pub fn handler(
-    ctx: Context<ResolveQuarantine>,
+pub fn handler<'info>(
+    ctx: Context<'_, '_, 'info, 'info, ResolveQuarantine<'info>>,
     approve: bool,
     freeze_agent_on_reject: bool,
 ) -> Result<()> {
@@ -92,6 +94,12 @@ pub fn handler(
             ZnrError::SelfTransferNotAllowed
         );
 
+        let tp_key = ctx.accounts.token_program.key();
+        require!(
+            tp_key == token::ID || tp_key == token_2022::ID,
+            ZnrError::InvalidTokenAccountOwner
+        );
+
         let dest_info = ctx.accounts.destination_token_account.to_account_info();
         require!(
             dest_info.key() != ctx.accounts.vault_token_account.key(),
@@ -99,7 +107,7 @@ pub fn handler(
         );
         require_keys_eq!(
             *dest_info.owner,
-            token::ID,
+            tp_key,
             ZnrError::InvalidTokenAccountOwner
         );
         {
@@ -138,6 +146,8 @@ pub fn handler(
             ctx.accounts.vault_token_account.to_account_info(),
             dest_info,
             ctx.accounts.vault_authority.to_account_info(),
+            &token_mint_key,
+            ctx.remaining_accounts.first(),
             &policy_key,
             authority_bump,
             transfer_amount,

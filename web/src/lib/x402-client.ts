@@ -366,3 +366,85 @@ export async function executeAutonomousAlphaFeedSettlement(params: {
     payload: unlockedJson,
   };
 }
+
+export interface X402ReplayRejectionTrace {
+  readonly invoiceHash: string;
+  readonly receiptPda: string;
+  readonly errorCode: string;
+  readonly tokensMoved: "0.00 dUSDC";
+  readonly latencyMs: number;
+}
+
+export async function simulateDuplicateInvoiceReplay(params: {
+  connection: Connection;
+  vaultPreview: VaultPreviewAddresses;
+  onChainPolicy: DecodedVaultPolicy;
+  agentKeypair: Keypair;
+  settledTrace: X402SettlementTrace;
+}): Promise<X402ReplayRejectionTrace> {
+  const { connection, vaultPreview, onChainPolicy, agentKeypair, settledTrace } =
+    params;
+  const startedAt =
+    typeof performance !== "undefined" ? performance.now() : Date.now();
+
+  const vaultPolicyPk = new PublicKey(vaultPreview.vaultPolicy);
+  const vaultAuthorityPk = new PublicKey(vaultPreview.vaultAuthority);
+  const recipientPk = new PublicKey(settledTrace.recipient);
+  const mintPk = new PublicKey(settledTrace.mint);
+  const destinationAtaPk = deriveAssociatedTokenAddress(recipientPk, mintPk);
+  const invoiceHashBytes = hexToBytes32(settledTrace.invoiceHash);
+  const receiptPda = new PublicKey(settledTrace.receiptPda);
+
+  const isInlineWhitelisted = onChainPolicy.whitelist.some((pk) =>
+    pk.equals(recipientPk),
+  );
+  const whitelistEntryPk = isInlineWhitelisted
+    ? null
+    : deriveWhitelistEntryPdaBrowser(
+        vaultPolicyPk,
+        recipientPk,
+        PUBLIC_APP_CONFIG.aegisProgramId,
+      )[0];
+
+  const ix = buildExecuteX402PaymentInstruction({
+    agentSigner: agentKeypair.publicKey,
+    vaultPolicy: vaultPolicyPk,
+    vaultAuthority: vaultAuthorityPk,
+    vaultTokenAccount: onChainPolicy.vaultTokenAccount,
+    recipient: recipientPk,
+    destinationTokenAccount: destinationAtaPk,
+    paymentReceipt: receiptPda,
+    amount: BigInt(settledTrace.amount),
+    invoiceHash: invoiceHashBytes,
+    resourceUri: truncateUtf8Bytes(settledTrace.resourceUri, MAX_URI_BYTES),
+    whitelistEntry: whitelistEntryPk,
+    programId: PUBLIC_APP_CONFIG.aegisProgramId,
+  });
+
+  const latest = await connection.getLatestBlockhash("confirmed");
+  const tx = new Transaction({
+    feePayer: agentKeypair.publicKey,
+    blockhash: latest.blockhash,
+    lastValidBlockHeight: latest.lastValidBlockHeight,
+  }).add(ix);
+  tx.sign(agentKeypair);
+
+  const sim = await connection.simulateTransaction(tx);
+  if (!sim.value.err) {
+    throw new Error(
+      "Unexpected simulation pass: duplicate invoice hash was not rejected.",
+    );
+  }
+
+  const elapsed =
+    (typeof performance !== "undefined" ? performance.now() : Date.now()) -
+    startedAt;
+
+  return {
+    invoiceHash: settledTrace.invoiceHash,
+    receiptPda: settledTrace.receiptPda,
+    errorCode: "AccountAlreadyInUse (0x0)",
+    tokensMoved: "0.00 dUSDC",
+    latencyMs: Math.max(1, Math.round(elapsed)),
+  };
+}

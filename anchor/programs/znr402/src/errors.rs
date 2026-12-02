@@ -60,5 +60,14 @@ pub enum ZnrError {
     InvoiceAlreadySettled,
     #[msg("Quarantine reason cannot be empty or whitespace-only.")]
     InvalidQuarantineReason,
+    #[msg("Blocked by ZNR402: amount exceeds per-merchant spending cap.")]
+    ExceedsMerchantCap,
+    #[msg("Payment receipt does not belong to this vault policy.")]
+    ReceiptVaultMismatch,
+    #[msg("Provided whitelist entry account is invalid or corrupted.")]
+    InvalidWhitelistAccount,
+    #[msg("Token-2022 transfers require the vault token_mint account in remaining_accounts.")]
+    MissingTokenMint,
 }
+
 

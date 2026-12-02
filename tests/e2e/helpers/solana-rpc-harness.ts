@@ -114,6 +114,22 @@ export const AEGIS_ERROR_TABLE: Record<number, { name: string; msg: string }> = 
     name: "InvalidQuarantineReason",
     msg: "Quarantine reason cannot be empty or whitespace-only.",
   },
+  6029: {
+    name: "ExceedsMerchantCap",
+    msg: "Blocked by ZNR402: amount exceeds per-merchant spending cap.",
+  },
+  6030: {
+    name: "ReceiptVaultMismatch",
+    msg: "Payment receipt does not belong to this vault policy.",
+  },
+  6031: {
+    name: "InvalidWhitelistAccount",
+    msg: "Provided whitelist entry account is invalid or corrupted.",
+  },
+  6032: {
+    name: "MissingTokenMint",
+    msg: "Token-2022 transfers require the vault token_mint account in remaining_accounts.",
+  },
 };
 
 const BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
@@ -920,6 +936,7 @@ export class SolanaRpcTestHarness {
   seedWhitelistEntry(params: {
     vaultPolicy: PublicKey;
     recipient: PublicKey;
+    maxPerTx?: bigint;
     programId?: PublicKey;
   }): PublicKey {
     const programId = params.programId ?? DEFAULT_AEGIS_PROGRAM_ID;
@@ -927,15 +944,19 @@ export class SolanaRpcTestHarness {
       [Buffer.from("whitelist"), params.vaultPolicy.toBuffer(), params.recipient.toBuffer()],
       programId
     );
-    const data = Buffer.concat([
+    const baseParts = [
       DISC.ACC_WHITELIST_ENTRY,
       params.vaultPolicy.toBuffer(),
       params.recipient.toBuffer(),
       encodeI64LE(this.unixTimestamp),
       Buffer.from([bump]),
-    ]);
+    ];
+    if (params.maxPerTx !== undefined) {
+      baseParts.push(encodeU64LE(params.maxPerTx));
+    }
+    const data = Buffer.concat(baseParts);
     this.accounts.set(wlPda.toBase58(), {
-      lamports: 1_500_000,
+      lamports: 1_600_000,
       owner: programId,
       data,
       executable: false,
@@ -1733,6 +1754,7 @@ export class SolanaRpcTestHarness {
       }
       const whitelistEntryPk = accounts[9];
       let hasWhitelistPda = false;
+      let merchantMaxPerTx = 0n;
       if (whitelistEntryPk && !whitelistEntryPk.equals(programId)) {
         const wlAcc = store.get(whitelistEntryPk.toBase58());
         const [expectedWlPda] = PublicKey.findProgramAddressSync(
@@ -1741,10 +1763,16 @@ export class SolanaRpcTestHarness {
         );
         if (wlAcc && wlAcc.owner.equals(programId) && whitelistEntryPk.equals(expectedWlPda)) {
           hasWhitelistPda = true;
+          if (wlAcc.data.length >= 89) {
+            merchantMaxPerTx = wlAcc.data.readBigUInt64LE(81);
+          }
         }
       }
       if (!hasWhitelistPda && !policy.whitelist.some((w) => w.equals(recipientPk))) {
         this.anchorFail(ixIdx, programId, ixName, 6008);
+      }
+      if (merchantMaxPerTx > 0n && amount > merchantMaxPerTx) {
+        this.anchorFail(ixIdx, programId, ixName, 6029);
       }
 
       const now = this.unixTimestamp;

@@ -11,6 +11,7 @@ import {
 } from "@solana/web3.js";
 import {
   SPL_TOKEN_PROGRAM_ID,
+  TOKEN_2022_PROGRAM_ID,
   assertU64,
   writeU32LE,
   writeU64LE,
@@ -143,9 +144,12 @@ export function buildResolveQuarantineInstruction(params: {
   freezeAgentOnReject: boolean;
   paymentReceipt?: PublicKey | null;
   invoiceHash?: Uint8Array;
+  tokenProgramId?: PublicKey;
+  tokenMint?: PublicKey;
   programId?: PublicKey;
 }): TransactionInstruction {
   const programId = params.programId ?? AEGIS402_PROGRAM_ID;
+  const tokenProgramId = params.tokenProgramId ?? SPL_TOKEN_PROGRAM_ID;
   const data = encodeResolveQuarantineData({
     approve: params.approve,
     freezeAgentOnReject: params.freezeAgentOnReject,
@@ -177,10 +181,17 @@ export function buildResolveQuarantineInstruction(params: {
       isSigner: false,
       isWritable: true,
     },
-    { pubkey: SPL_TOKEN_PROGRAM_ID, isSigner: false, isWritable: false },
+    { pubkey: tokenProgramId, isSigner: false, isWritable: false },
     { pubkey: resolvedReceipt, isSigner: false, isWritable: true },
     { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
   ];
+  if (tokenProgramId.equals(TOKEN_2022_PROGRAM_ID) && params.tokenMint) {
+    keys.push({
+      pubkey: params.tokenMint,
+      isSigner: false,
+      isWritable: false,
+    });
+  }
 
   return new TransactionInstruction({
     programId,
@@ -216,6 +227,7 @@ export function buildRawSplTransferInstruction(params: {
   destination: PublicKey;
   authority: PublicKey;
   amount: bigint;
+  tokenProgramId?: PublicKey;
 }): TransactionInstruction {
   assertU64(params.amount, "amount");
   const data = new Uint8Array(9);
@@ -223,7 +235,7 @@ export function buildRawSplTransferInstruction(params: {
   writeU64LE(data, 1, params.amount);
 
   return new TransactionInstruction({
-    programId: SPL_TOKEN_PROGRAM_ID,
+    programId: params.tokenProgramId ?? SPL_TOKEN_PROGRAM_ID,
     keys: [
       { pubkey: params.source, isSigner: false, isWritable: true },
       { pubkey: params.destination, isSigner: false, isWritable: true },

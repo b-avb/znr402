@@ -51,6 +51,7 @@ export async function POST(request: Request) {
     const result = await scrapePoisonedSupplierInvoice({
       scenario: parsed.data.scenario,
       targetUrl: parsed.data.targetUrl,
+      customInjectionText: parsed.data.customInjectionText,
       requestOrigin: origin,
       policyMaxPerTxRaw: parsed.data.policyMaxPerTxRaw
         ? BigInt(parsed.data.policyMaxPerTxRaw)

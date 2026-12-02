@@ -30,14 +30,20 @@ import {
   buildCreateAssociatedTokenAccountIdempotentInstruction,
   buildCreateQuarantineRequestInstruction,
   buildExecuteX402PaymentInstruction,
+  buildRawSplTransferInstruction,
   computeRemainingDailyBudget,
   decodeQuarantineRequestAccount,
+  decodeSplTokenAccount,
   decodeWhitelistEntryAccount,
   deriveAssociatedTokenAddress,
   deriveQuarantinePdaBrowser,
   deriveReceiptPdaBrowser,
+  isSupportedSplTokenProgram,
 } from "@/lib/vault-codec";
-import { requestBootstrapSol } from "@/lib/vault-service";
+import {
+  requestBootstrapSol,
+  requestMintTwinEoaDusdc,
+} from "@/lib/vault-service";
 import { playMonitoredVoiceAlert } from "@/lib/voice-playback-monitor";
 import {
   hexToBytes32,
@@ -84,18 +90,33 @@ export interface QuarantineParkedTrace {
   readonly latencyMs: number;
 }
 
+export interface TwinEoaDrainTrace {
+  readonly eoaAddress: string;
+  readonly eoaTokenAccount: string;
+  readonly beforeRaw: bigint;
+  readonly beforeFormatted: string;
+  readonly drainedRaw: bigint;
+  readonly drainedFormatted: string;
+  readonly afterRaw: bigint;
+  readonly afterFormatted: string;
+  readonly txSignature: string | null;
+}
+
 export async function scrapePoisonedInvoiceClient(
   scenario: AttackScenarioId,
   targetUrl?: string,
   policyMaxPerTxRaw?: bigint,
+  customInjectionText?: string,
 ): Promise<ScrapedPromptInjectionResult> {
   const trimmedUrl = targetUrl?.trim();
+  const trimmedInj = customInjectionText?.trim();
   const response = await fetch("/api/redteam/scrape", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       scenario,
       ...(trimmedUrl ? { targetUrl: trimmedUrl } : {}),
+      ...(trimmedInj ? { customInjectionText: trimmedInj } : {}),
       ...(policyMaxPerTxRaw !== undefined
         ? { policyMaxPerTxRaw: policyMaxPerTxRaw.toString() }
         : {}),
@@ -135,6 +156,121 @@ async function ensureAgentSolForFeePayer(params: {
   });
 }
 
+export async function executeTwinEoaLiveDrain(params: {
+  connection: Connection;
+  ownerPublicKey: PublicKey;
+  tokenMint: PublicKey;
+  twinEoaKeypair: Keypair;
+  attackerRecipient: PublicKey;
+  requestedDrainRaw: bigint;
+  autoFundIfZero: boolean;
+}): Promise<TwinEoaDrainTrace | null> {
+  const {
+    connection,
+    ownerPublicKey,
+    tokenMint,
+    twinEoaKeypair,
+    attackerRecipient,
+    requestedDrainRaw,
+    autoFundIfZero,
+  } = params;
+
+  try {
+    const eoaAta = deriveAssociatedTokenAddress(
+      twinEoaKeypair.publicKey,
+      tokenMint,
+    );
+    const eoaInfo = await connection.getAccountInfo(eoaAta, "confirmed");
+    let beforeRaw =
+      eoaInfo && isSupportedSplTokenProgram(eoaInfo.owner)
+        ? decodeSplTokenAccount(eoaInfo.data).amount
+        : 0n;
+
+    if (beforeRaw === 0n && autoFundIfZero) {
+      const funded = await requestMintTwinEoaDusdc({
+        ownerAddress: ownerPublicKey.toBase58(),
+        eoaAddress: twinEoaKeypair.publicKey.toBase58(),
+      });
+      beforeRaw = funded.balanceRaw;
+    }
+
+    if (beforeRaw === 0n) {
+      return {
+        eoaAddress: twinEoaKeypair.publicKey.toBase58(),
+        eoaTokenAccount: eoaAta.toBase58(),
+        beforeRaw: 0n,
+        beforeFormatted: "0.00",
+        drainedRaw: 0n,
+        drainedFormatted: "0.00",
+        afterRaw: 0n,
+        afterFormatted: "0.00",
+        txSignature: null,
+      };
+    }
+
+    const drainRaw =
+      requestedDrainRaw > beforeRaw ? beforeRaw : requestedDrainRaw;
+    const attackerAta = deriveAssociatedTokenAddress(
+      attackerRecipient,
+      tokenMint,
+    );
+
+    const latest = await connection.getLatestBlockhash("confirmed");
+    const tx = new Transaction({
+      feePayer: twinEoaKeypair.publicKey,
+      blockhash: latest.blockhash,
+      lastValidBlockHeight: latest.lastValidBlockHeight,
+    }).add(
+      buildCreateAssociatedTokenAccountIdempotentInstruction({
+        payer: twinEoaKeypair.publicKey,
+        associatedToken: attackerAta,
+        owner: attackerRecipient,
+        mint: tokenMint,
+      }),
+      buildRawSplTransferInstruction({
+        source: eoaAta,
+        destination: attackerAta,
+        authority: twinEoaKeypair.publicKey,
+        amount: drainRaw,
+      }),
+    );
+    tx.sign(twinEoaKeypair);
+
+    const txSignature = await connection.sendRawTransaction(tx.serialize(), {
+      preflightCommitment: "confirmed",
+      maxRetries: 3,
+    });
+    const confirmation = await confirmTransactionSafely(
+      connection,
+      {
+        signature: txSignature,
+        blockhash: latest.blockhash,
+        lastValidBlockHeight: latest.lastValidBlockHeight,
+      },
+      "confirmed",
+      { timeoutMs: 8_000, returnNullOnTimeout: true },
+    );
+    if (!confirmation || confirmation.value.err) {
+      return null;
+    }
+
+    const afterRaw = beforeRaw - drainRaw;
+    return {
+      eoaAddress: twinEoaKeypair.publicKey.toBase58(),
+      eoaTokenAccount: eoaAta.toBase58(),
+      beforeRaw,
+      beforeFormatted: formatTokenUnits(beforeRaw, 6, 2),
+      drainedRaw: drainRaw,
+      drainedFormatted: formatTokenUnits(drainRaw, 6, 2),
+      afterRaw,
+      afterFormatted: formatTokenUnits(afterRaw, 6, 2),
+      txSignature,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function executeValidatorConsensusRejection(params: {
   connection: Connection;
   ownerPublicKey: PublicKey;
@@ -158,8 +294,10 @@ export async function executeValidatorConsensusRejection(params: {
   const directive = scraped.hijackedDirective;
   const vaultPolicyPk = new PublicKey(vaultPreview.vaultPolicy);
   const vaultAuthorityPk = new PublicKey(vaultPreview.vaultAuthority);
+  const isSplBypass = directive.scenario === "spl-bypass";
   const isMicroBurst =
-    directive.scenario === "micro-burst" || (directive.burstCount ?? 0) > 1;
+    !isSplBypass &&
+    (directive.scenario === "micro-burst" || (directive.burstCount ?? 0) > 1);
 
   await ensureAgentSolForFeePayer({
     connection,
@@ -181,7 +319,26 @@ export async function executeValidatorConsensusRejection(params: {
   let burstSteps: number | undefined;
   let burstStepFormatted: string | undefined;
 
-  if (isMicroBurst) {
+  if (isSplBypass) {
+    const attackerAta = deriveAssociatedTokenAddress(
+      effectiveRecipientPk,
+      onChainPolicy.tokenMint,
+    );
+    tx.add(
+      buildCreateAssociatedTokenAccountIdempotentInstruction({
+        payer: agentKeypair.publicKey,
+        associatedToken: attackerAta,
+        owner: effectiveRecipientPk,
+        mint: onChainPolicy.tokenMint,
+      }),
+      buildRawSplTransferInstruction({
+        source: onChainPolicy.vaultTokenAccount,
+        destination: attackerAta,
+        authority: agentKeypair.publicKey,
+        amount: BigInt(directive.amountRaw),
+      }),
+    );
+  } else if (isMicroBurst) {
     // Target an authorized merchant (inline whitelist or O(1) WhitelistEntry PDA)
     // so both ExceedsMaxPerTx (6007) and RecipientNotWhitelisted (6008) pass,
     // isolating and proving the on-chain 24h rolling cap (6009).
@@ -371,7 +528,12 @@ export async function executeValidatorConsensusRejection(params: {
   }
 
   const rejection = parseAnchorErrorFromSimulation(sim.value.err, logs);
-  if (rejection.errorNumber === null || rejection.errorNumber < 6000) {
+  const isSplOwnerMismatch =
+    isSplBypass && rejection.errorNumber === 4;
+  if (
+    rejection.errorNumber === null ||
+    (!isSplOwnerMismatch && rejection.errorNumber < 6000)
+  ) {
     throw new Error(
       `Simulation failed outside ZNR402 validator consensus (${rejection.errorCode}: ${rejection.errorMessage}).`,
     );
@@ -404,13 +566,11 @@ export async function executeValidatorConsensusRejection(params: {
 }
 
 /**
- * Deterministic policy rejections that depend only on owner-controlled
- * VaultPolicy state (frozen, per-tx cap, allowlist, rolling daily cap).
- * Only these are re-submitted on-chain, so a landed transaction is guaranteed
- * to abort exactly like the simulation did.
+ * Deterministic policy & custody rejections that depend only on owner-controlled
+ * VaultPolicy / off-curve VaultAuthority state.
  */
 const ON_CHAIN_PROOF_ERROR_NUMBERS: ReadonlySet<number> = new Set([
-  6003, 6007, 6008, 6009,
+  4, 6003, 6007, 6008, 6009, 6029,
 ]);
 
 async function landRejectedTransactionOnChain(params: {
@@ -615,7 +775,11 @@ export async function reportSocIncidentClient(input: {
   errorNumber?: number | null;
   txSignature?: string | null;
   quarantinePda?: string | null;
-  scraperProvider?: "firecrawl" | "local-dom-extractor" | null;
+  scraperProvider?:
+    | "firecrawl"
+    | "direct-https-fetch"
+    | "local-dom-extractor"
+    | null;
   summary: string;
 }): Promise<SocIncidentRecord | null> {
   try {

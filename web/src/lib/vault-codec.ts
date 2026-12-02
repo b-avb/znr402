@@ -1,8 +1,10 @@
 export {
   ASSOCIATED_TOKEN_PROGRAM_ID,
   SPL_TOKEN_PROGRAM_ID,
+  TOKEN_2022_PROGRAM_ID,
   buildCreateAssociatedTokenAccountIdempotentInstruction,
   deriveAssociatedTokenAddress,
+  isSupportedSplTokenProgram,
 } from "./codec/primitives";
 export {
   PAYMENT_RECEIPT_DISCRIMINATOR,
@@ -11,6 +13,7 @@ export {
   QUARANTINE_REQUEST_MIN_BYTES,
   QUARANTINE_REQUEST_SPACE,
   WHITELIST_ENTRY_DISCRIMINATOR,
+  WHITELIST_ENTRY_LEGACY_SPACE,
   WHITELIST_ENTRY_SPACE,
   type DecodedPaymentReceipt,
   type DecodedQuarantineRequest,
@@ -27,16 +30,22 @@ export {
 } from "./codec/accounts";
 export {
   buildAddWhitelistEntryInstruction,
+  buildClosePaymentReceiptInstruction,
   buildInitializeVaultInstruction,
   buildRemoveWhitelistEntryInstruction,
+  buildResetDailyWindowInstruction,
   buildSetFreezeInstruction,
   buildUpdatePolicyInstruction,
+  buildUpsertWhitelistCapInstruction,
   buildWithdrawOwnerInstruction,
   encodeAddWhitelistEntryData,
+  encodeClosePaymentReceiptData,
   encodeInitializeVaultData,
   encodeRemoveWhitelistEntryData,
+  encodeResetDailyWindowData,
   encodeSetFreezeData,
   encodeUpdatePolicyData,
+  encodeUpsertWhitelistCapData,
   encodeWithdrawOwnerData,
 } from "./codec/owner-instructions";
 export {

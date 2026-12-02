@@ -1,5 +1,5 @@
 use anchor_lang::prelude::*;
-use anchor_spl::token::{Token, TokenAccount};
+use anchor_spl::token_interface::{TokenAccount, TokenInterface};
 
 use crate::constants::SEED_VAULT_AUTHORITY;
 use crate::errors::ZnrError;
@@ -27,31 +27,34 @@ pub struct WithdrawOwner<'info> {
         mut,
         address = vault_policy.vault_token_account @ ZnrError::InvalidVaultTokenAccount
     )]
-    pub vault_token_account: Account<'info, TokenAccount>,
+    pub vault_token_account: InterfaceAccount<'info, TokenAccount>,
 
     #[account(
         mut,
         constraint = owner_token_account.mint == vault_policy.token_mint @ ZnrError::MintMismatch,
         constraint = owner_token_account.owner == owner.key() @ ZnrError::DestinationOwnerMismatch
     )]
-    pub owner_token_account: Account<'info, TokenAccount>,
+    pub owner_token_account: InterfaceAccount<'info, TokenAccount>,
 
-    pub token_program: Program<'info, Token>,
+    pub token_program: Interface<'info, TokenInterface>,
 }
 
 /// Non-custodial owner withdrawal: allows the human owner to withdraw any or all funds anytime.
-pub fn handler(ctx: Context<WithdrawOwner>, amount: u64) -> Result<()> {
+pub fn handler<'info>(ctx: Context<'_, '_, 'info, 'info, WithdrawOwner<'info>>, amount: u64) -> Result<()> {
     require!(amount > 0, ZnrError::InvalidAmount);
 
     let now = Clock::get()?.unix_timestamp;
     let policy_key = ctx.accounts.vault_policy.key();
     let authority_bump = ctx.accounts.vault_policy.authority_bump;
+    let token_mint_key = ctx.accounts.vault_policy.token_mint;
 
     transfer_from_vault(
         ctx.accounts.token_program.to_account_info(),
         ctx.accounts.vault_token_account.to_account_info(),
         ctx.accounts.owner_token_account.to_account_info(),
         ctx.accounts.vault_authority.to_account_info(),
+        &token_mint_key,
+        ctx.remaining_accounts.first(),
         &policy_key,
         authority_bump,
         amount,
@@ -67,4 +70,5 @@ pub fn handler(ctx: Context<WithdrawOwner>, amount: u64) -> Result<()> {
 
     Ok(())
 }
+
 

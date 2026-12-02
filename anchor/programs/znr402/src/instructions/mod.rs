@@ -1,3 +1,4 @@
+pub mod close_payment_receipt;
 pub mod close_quarantine;
 pub mod create_quarantine;
 pub mod execute_x402_payment;
@@ -7,6 +8,8 @@ pub mod resolve_quarantine;
 pub mod whitelist;
 pub mod withdraw_owner;
 
+#[allow(ambiguous_glob_reexports)]
+pub use close_payment_receipt::*;
 #[allow(ambiguous_glob_reexports)]
 pub use close_quarantine::*;
 #[allow(ambiguous_glob_reexports)]
@@ -23,3 +26,4 @@ pub use resolve_quarantine::*;
 pub use whitelist::*;
 #[allow(ambiguous_glob_reexports)]
 pub use withdraw_owner::*;
+

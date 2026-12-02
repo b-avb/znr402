@@ -8,6 +8,7 @@ import {
   checkFaucetRateLimit,
   ensureFaucetAssetsOnChain,
   executeBootstrapSolTopUp,
+  executeMintTwinEoaDusdc,
   executeMintVaultDusdc,
   getServerSolanaRpcUrl,
   loadFaucetRuntimeAssets,
@@ -46,6 +47,11 @@ const faucetPostSchema = z.discriminatedUnion("mode", [
         `Vault name must be 1–${MAX_VAULT_NAME_BYTES} UTF-8 bytes.`,
       ),
     agentAddress: pubkeyStringSchema.optional(),
+  }),
+  z.object({
+    mode: z.literal("mint-eoa-dusdc"),
+    ownerAddress: pubkeyStringSchema,
+    eoaAddress: pubkeyStringSchema,
   }),
 ]);
 
@@ -155,11 +161,29 @@ export async function POST(request: Request) {
 
   const connection = new Connection(getServerSolanaRpcUrl(), "confirmed");
   const ownerPk = new PublicKey(parsed.data.ownerAddress);
-  const agentPk = parsed.data.agentAddress
-    ? new PublicKey(parsed.data.agentAddress)
-    : null;
 
   try {
+    if (parsed.data.mode === "mint-eoa-dusdc") {
+      const eoaOutcome = await executeMintTwinEoaDusdc({
+        connection,
+        assets,
+        eoaAgent: new PublicKey(parsed.data.eoaAddress),
+      });
+      return NextResponse.json({
+        ok: true,
+        mode: "mint-eoa-dusdc",
+        signature: eoaOutcome.signature,
+        eoaTokenAccount: eoaOutcome.eoaTokenAccount,
+        balanceRaw: eoaOutcome.balanceRaw,
+        balanceFormatted: eoaOutcome.balanceFormatted,
+        dusdcMint: assets.dusdcMint.toBase58(),
+      });
+    }
+
+    const agentPk = parsed.data.agentAddress
+      ? new PublicKey(parsed.data.agentAddress)
+      : null;
+
     if (parsed.data.mode === "bootstrap-sol") {
       const outcome = await executeBootstrapSolTopUp({
         connection,

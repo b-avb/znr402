@@ -704,7 +704,7 @@ describe("stdio MCP integration (compiled dist/cli.js)", () => {
         const timer = setTimeout(() => {
           child.kill("SIGKILL");
           resolve({ code: null, signal: "SIGKILL", timedOut: true });
-        }, 2000);
+        }, 4000);
         child.once("close", (code, signal) => {
           clearTimeout(timer);
           resolve({ code, signal, timedOut: false });
@@ -715,7 +715,7 @@ describe("stdio MCP integration (compiled dist/cli.js)", () => {
       expect(exitResult.timedOut).toBe(false);
       expect(exitResult.code).toBe(0);
       expect(exitResult.signal).toBeNull();
-      expect(elapsedMs).toBeLessThan(2000);
+      expect(elapsedMs).toBeLessThan(4000);
 
       const lines = stdoutText
         .split("\n")

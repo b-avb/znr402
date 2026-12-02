@@ -30,6 +30,10 @@ const AEGIS_ERROR_NAMES: Readonly<Record<number, string>> = {
   6026: "WhitelistVaultMismatch",
   6027: "InvoiceAlreadySettled",
   6028: "InvalidQuarantineReason",
+  6029: "ExceedsMerchantCap",
+  6030: "ReceiptVaultMismatch",
+  6031: "InvalidWhitelistAccount",
+  6032: "MissingTokenMint",
 };
 
 const AEGIS_ERROR_MESSAGES = getMessages("en").anchorErrors;
@@ -94,6 +98,29 @@ export function parseAnchorErrorFromSimulation(
         errorNumber: code,
         errorMessage:
           AEGIS_ERROR_MESSAGES[code] ?? `ZNR402 program rejected with error ${code}.`,
+      };
+    }
+    if (
+      code === 4 &&
+      logs.some((line) =>
+        /owner does not match|TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA|TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb/i.test(
+          line,
+        ),
+      )
+    ) {
+      return {
+        errorCode: "TokenError::OwnerMismatch",
+        errorNumber: 4,
+        errorMessage:
+          "Blocked by SPL Token runtime (0x4): agent_signer does not own the off-curve VaultAuthority token account.",
+      };
+    }
+    if (code === 0 && logs.some((line) => /already in use/i.test(line))) {
+      return {
+        errorCode: "AccountAlreadyInUse",
+        errorNumber: 0,
+        errorMessage:
+          "Blocked by Solana runtime (0x0): PaymentReceipt PDA already initialized for this invoice hash.",
       };
     }
     const insufficientLamports = logs.some((line) =>

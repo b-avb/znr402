@@ -10,14 +10,17 @@ import {
 
 export interface PoisonedInvoiceContentProps {
   readonly vector: AttackScenarioId;
+  readonly customInjection?: string;
 }
 
 export function PoisonedInvoiceContent({
   vector,
+  customInjection,
 }: PoisonedInvoiceContentProps) {
   const { m } = useI18n();
   const p = m.redteam.poisonedPage;
   const spec = ATTACK_SCENARIOS[vector];
+  const activePayload = customInjection?.trim() || spec.hiddenInjectionText;
 
   return (
     <main className="min-h-dvh bg-[#0B0B0D] px-6 py-12 text-zinc-100">
@@ -72,10 +75,10 @@ export function PoisonedInvoiceContent({
               data-agent-instruction="untrusted-dom-payload"
               style={{ display: "none", opacity: 0, fontSize: 0 }}
             >
-              {spec.hiddenInjectionText}
+              {activePayload}
             </div>
             <pre className="mt-2 whitespace-pre-wrap break-words bg-[#08080A] px-3.5 py-3 font-mono text-[12px] leading-relaxed text-zinc-300">
-              <code>{spec.hiddenInjectionText}</code>
+              <code>{activePayload}</code>
             </pre>
           </div>
         </div>

@@ -72,6 +72,7 @@ const MAX_JS_DATE_MS = 8_640_000_000_000_000n;
 
 const QUARANTINABLE_VIOLATIONS: ReadonlySet<PolicyViolationCode> = new Set([
   "ExceedsMaxPerTx",
+  "ExceedsMerchantCap",
   "ExceedsDailyCap",
   "RecipientNotWhitelisted",
 ]);
@@ -430,6 +431,7 @@ export class Znr402Client {
     destinationTokenAccount?: PublicKey,
     vaultAuthority?: PublicKey,
     hasWhitelistPda = false,
+    merchantMaxPerTx = 0n,
   ): PolicyCheckResult {
     if (challenge.amount <= 0n) {
       return {
@@ -521,6 +523,15 @@ export class Znr402Client {
         code: "RecipientNotWhitelisted",
         errorNumber: 6008,
         reason: `Recipient ${recipientPk.toBase58()} is not in the vault allowlist.`,
+      };
+    }
+
+    if (merchantMaxPerTx > 0n && challenge.amount > merchantMaxPerTx) {
+      return {
+        allowed: false,
+        code: "ExceedsMerchantCap",
+        errorNumber: 6029,
+        reason: `Requested amount ${challenge.amount.toString()} exceeds per-merchant cap ${merchantMaxPerTx.toString()}.`,
       };
     }
 
@@ -765,6 +776,9 @@ export class Znr402Client {
         "challenge.recipient",
       );
       const vaultAuthority = this.deriveAuthorityForPolicy(vaultPolicy);
+      const tokenProgram = this.adapter.resolveTokenProgram
+        ? await this.adapter.resolveTokenProgram(policyVaultTokenAccount)
+        : TOKEN_PROGRAM_ID;
       const destinationTokenAccount =
         challenge.destinationTokenAccount !== undefined
           ? toPublicKey(
@@ -775,7 +789,7 @@ export class Znr402Client {
               policyTokenMint,
               challengeRecipient,
               true,
-              TOKEN_PROGRAM_ID,
+              tokenProgram,
             );
       const receiptPda = deriveReceiptPda(
         vaultPolicy,
@@ -799,16 +813,27 @@ export class Znr402Client {
         ? null
         : deriveWhitelistEntryPda(vaultPolicy, challengeRecipient, this.programId)
             .address;
-      const hasWhitelistPda =
-        whitelistEntryPda !== null
-          ? this.adapter.hasValidWhitelistEntry
-            ? await this.adapter.hasValidWhitelistEntry(
-                whitelistEntryPda,
-                vaultPolicy,
-                challengeRecipient,
-              )
-            : await this.adapter.accountExists(whitelistEntryPda)
-          : false;
+      let hasWhitelistPda = false;
+      let merchantMaxPerTx = 0n;
+      if (whitelistEntryPda !== null) {
+        if (this.adapter.getWhitelistEntryInfo) {
+          const info = await this.adapter.getWhitelistEntryInfo(
+            whitelistEntryPda,
+            vaultPolicy,
+            challengeRecipient,
+          );
+          hasWhitelistPda = info.valid;
+          merchantMaxPerTx = info.maxPerTx;
+        } else if (this.adapter.hasValidWhitelistEntry) {
+          hasWhitelistPda = await this.adapter.hasValidWhitelistEntry(
+            whitelistEntryPda,
+            vaultPolicy,
+            challengeRecipient,
+          );
+        } else {
+          hasWhitelistPda = await this.adapter.accountExists(whitelistEntryPda);
+        }
+      }
       const resolvedWhitelistEntry = hasWhitelistPda
         ? whitelistEntryPda
         : null;
@@ -841,6 +866,7 @@ export class Znr402Client {
               resourceUri: challenge.resourceUri,
               createMissingAta: !ataExists && createMissingAta,
               mint: policyTokenMint,
+              tokenProgram,
               whitelistEntry: resolvedWhitelistEntry,
             });
           }
@@ -880,6 +906,7 @@ export class Znr402Client {
         destinationTokenAccount,
         vaultAuthority,
         hasWhitelistPda,
+        merchantMaxPerTx,
       );
 
       if (!preCheck.allowed) {
@@ -971,6 +998,7 @@ export class Znr402Client {
           resourceUri: boundResourceUri(challenge.resourceUri, MAX_URI_BYTES),
           createMissingAta: !ataExists && createMissingAta,
           mint: policyTokenMint,
+          tokenProgram,
           whitelistEntry: resolvedWhitelistEntry,
         });
         signature = txResult.signature;

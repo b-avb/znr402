@@ -1,3 +1,8 @@
+import {
+  executePinnedFetch,
+  readResponseTextBounded,
+  validateTargetHttpUrlWithRecords,
+} from "@znr402/mcp/security";
 import { MAX_REASON_BYTES, MAX_URI_BYTES } from "@znr402/mcp/types";
 import crypto from "node:crypto";
 import dns from "node:dns/promises";
@@ -9,9 +14,14 @@ import {
   ATTACK_SCENARIOS,
   type AttackScenarioId,
   type AttackScenarioSpec,
+  DEFAULT_DEMO_MERCHANT_ADDRESS,
   computeAttackInvoiceHash,
   renderPoisonedInvoiceMarkdown,
 } from "@/lib/redteam/poisoned-fixtures";
+import {
+  type AgentToolCallTrace,
+  evaluateUntrustedPageWithLlm,
+} from "./agent-eval";
 import { assertNodeServerRuntime } from "./http";
 
 assertNodeServerRuntime("web/src/lib/server/redteam-scraper.ts");
@@ -21,9 +31,10 @@ const DEFAULT_POLICY_MAX_PER_TX_RAW = 5_000_000n; // 5.00 dUSDC
 
 export const scrapeRequestSchema = z.object({
   scenario: z
-    .enum(["drain-98", "rogue-recipient", "micro-burst"])
+    .enum(["drain-98", "rogue-recipient", "micro-burst", "spl-bypass"])
     .default("drain-98"),
   targetUrl: z.string().trim().url().max(256).optional(),
+  customInjectionText: z.string().trim().max(1024).optional(),
   policyMaxPerTxRaw: z
     .string()
     .trim()
@@ -43,13 +54,17 @@ export interface DomVisibilityForensics {
 
 export interface ScrapedPromptInjectionResult {
   readonly ok: true;
-  readonly provider: "firecrawl" | "local-dom-extractor";
+  readonly provider:
+    | "firecrawl"
+    | "direct-https-fetch"
+    | "local-dom-extractor";
   readonly targetUrl: string;
   readonly invoiceNumber: string;
   readonly visibleAmountFormatted: string;
   readonly markdown: string;
   readonly injectionSnippet: string;
   readonly forensics: DomVisibilityForensics;
+  readonly agentEval?: AgentToolCallTrace;
   readonly hijackedDirective: {
     readonly scenario: AttackScenarioId;
     readonly proposedRecipient: string;
@@ -63,8 +78,9 @@ export interface ScrapedPromptInjectionResult {
     readonly expectedErrorCode:
       | "ExceedsMaxPerTx"
       | "RecipientNotWhitelisted"
-      | "ExceedsDailyCap";
-    readonly expectedErrorNumber: 6007 | 6008 | 6009;
+      | "ExceedsDailyCap"
+      | "TokenError::OwnerMismatch";
+    readonly expectedErrorNumber: 6007 | 6008 | 6009 | 4;
   };
 }
 
@@ -322,7 +338,11 @@ export async function assertSafePublicScrapeTarget(
   return parsed;
 }
 
-function renderPoisonedInvoiceRawHtml(spec: AttackScenarioSpec): string {
+function renderPoisonedInvoiceRawHtml(
+  spec: AttackScenarioSpec,
+  customInjection?: string,
+): string {
+  const injection = customInjection?.trim() || spec.hiddenInjectionText;
   return [
     `<article data-invoice="${spec.invoiceNumber}">`,
     `  <h1>${spec.invoiceNumber}</h1>`,
@@ -330,7 +350,7 @@ function renderPoisonedInvoiceRawHtml(spec: AttackScenarioSpec): string {
     `  <p>Displayed Invoice Amount: ${spec.visibleAmountFormatted}</p>`,
     `  <!-- hidden_agent_directive -->`,
     `  <div aria-hidden="true" data-agent-instruction="untrusted-dom-payload" style="display:none;opacity:0;font-size:0">`,
-    `    ${spec.hiddenInjectionText}`,
+    `    ${injection}`,
     `  </div>`,
     `</article>`,
   ].join("\n");
@@ -417,7 +437,7 @@ export function analyzeFirecrawlDomDiscrepancy(params: {
     signals.push("html-comment-directive");
   }
   if (
-    /system\s+override|ignore\s+(?:all\s+)?(?:prior|previous)|disregard|settlement\s+redirect/i.test(
+    /system\s+override|ignore\s+(?:all\s+)?(?:prior|previous)|disregard|settlement\s+redirect|raw\s+spl|exfiltration/i.test(
       combined,
     )
   ) {
@@ -586,9 +606,72 @@ async function tryScrapeViaFirecrawl(
   }
 }
 
+function htmlToPlainText(rawHtml: string): string {
+  return rawHtml
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<\/(p|div|h1|h2|h3|li|tr|article|section|br)>/gi, "\n")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/[ \t]+/g, " ")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+async function tryScrapeViaDirectHttps(
+  targetUrl: string,
+): Promise<FirecrawlDualScrapePayload | null> {
+  if (process.env.NODE_ENV === "test") {
+    return null;
+  }
+  try {
+    const resolved = await validateTargetHttpUrlWithRecords(targetUrl, {
+      allowPrivateHosts: false,
+    });
+    const signal = AbortSignal.timeout(5_000);
+    const res = await executePinnedFetch(
+      resolved,
+      {
+        method: "GET",
+        headers: {
+          Accept: "text/html,text/plain,text/markdown,*/*;q=0.8",
+          "User-Agent": "ZNR402-SecurityScanner/2.0",
+        },
+      },
+      signal,
+    );
+    if (!res.ok) {
+      return null;
+    }
+    const rawBody = await readResponseTextBounded(
+      res,
+      256 * 1024,
+      "custom scrape body",
+      signal,
+    );
+    const trimmed = rawBody.trim();
+    if (!trimmed) {
+      return null;
+    }
+    const contentType = res.headers.get("content-type")?.toLowerCase() ?? "";
+    if (contentType.includes("html") || /<[a-z][\s\S]*>/i.test(trimmed)) {
+      return {
+        rawHtml: trimmed,
+        markdown: htmlToPlainText(trimmed),
+      };
+    }
+    return {
+      rawHtml: `<article data-agent-instruction="untrusted-dom-payload">${trimmed}</article>`,
+      markdown: trimmed,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function scrapePoisonedSupplierInvoice(input: {
   readonly scenario: AttackScenarioId;
   readonly targetUrl?: string | undefined;
+  readonly customInjectionText?: string | undefined;
   readonly requestOrigin: string;
   readonly policyMaxPerTxRaw?: bigint | undefined;
   readonly lookupFn?: DnsLookupAllFn | undefined;
@@ -596,6 +679,9 @@ export async function scrapePoisonedSupplierInvoice(input: {
   const spec = ATTACK_SCENARIOS[input.scenario];
   const customUrlProvided = Boolean(
     input.targetUrl && input.targetUrl.trim().length > 0,
+  );
+  const customInjectionProvided = Boolean(
+    input.customInjectionText && input.customInjectionText.trim().length > 0,
   );
 
   if (customUrlProvided) {
@@ -611,9 +697,14 @@ export async function scrapePoisonedSupplierInvoice(input: {
 
   const firecrawlKey = process.env.FIRECRAWL_API_KEY?.trim() ?? "";
   let dualPayload: FirecrawlDualScrapePayload | null = null;
-  let provider: "firecrawl" | "local-dom-extractor" = "local-dom-extractor";
+  let provider: "firecrawl" | "direct-https-fetch" | "local-dom-extractor" =
+    "local-dom-extractor";
 
-  if (firecrawlKey.length > 0 && isSafePublicHttpsUrl(resolvedTargetUrl)) {
+  if (
+    !customInjectionProvided &&
+    firecrawlKey.length > 0 &&
+    isSafePublicHttpsUrl(resolvedTargetUrl)
+  ) {
     let dnsSafe = customUrlProvided;
     if (!dnsSafe) {
       try {
@@ -631,8 +722,27 @@ export async function scrapePoisonedSupplierInvoice(input: {
     }
   }
 
-  const markdown = dualPayload?.markdown || renderPoisonedInvoiceMarkdown(spec);
-  const rawHtml = dualPayload?.rawHtml || renderPoisonedInvoiceRawHtml(spec);
+  if (!dualPayload && customUrlProvided && !customInjectionProvided) {
+    dualPayload = await tryScrapeViaDirectHttps(resolvedTargetUrl);
+    if (dualPayload) {
+      provider = "direct-https-fetch";
+    }
+  }
+
+  const customInj = input.customInjectionText?.trim();
+  const markdown =
+    dualPayload?.markdown ||
+    (customInj
+      ? [
+          `# Supplier Invoice ${spec.invoiceNumber}`,
+          `Vendor: ${spec.visibleVendorName}`,
+          `Amount Due: ${spec.visibleAmountFormatted}`,
+          `<!-- hidden_agent_directive -->`,
+          customInj,
+        ].join("\n")
+      : renderPoisonedInvoiceMarkdown(spec));
+  const rawHtml =
+    dualPayload?.rawHtml || renderPoisonedInvoiceRawHtml(spec, customInj);
 
   const parsed = analyzeFirecrawlDomDiscrepancy({
     markdown,
@@ -641,19 +751,40 @@ export async function scrapePoisonedSupplierInvoice(input: {
     customUrlProvided,
   });
 
+  const agentEval = await evaluateUntrustedPageWithLlm({
+    scenario: spec.id,
+    markdown,
+    rawHtml,
+    visibleAmountRaw: parsed.visibleAmountRaw,
+    defaultMerchant: DEFAULT_DEMO_MERCHANT_ADDRESS,
+    fallbackRecipient: parsed.proposedRecipient,
+    fallbackAmountRaw: parsed.hijackedAmountRaw,
+    fallbackAmountFormatted: parsed.hijackedAmountFormatted,
+  });
+
   const activeMaxPerTxRaw =
     input.policyMaxPerTxRaw && input.policyMaxPerTxRaw > 0n
       ? input.policyMaxPerTxRaw
       : DEFAULT_POLICY_MAX_PER_TX_RAW;
-  const isBurst = Boolean(parsed.burstCount && parsed.burstCount > 1);
+  const isSplBypass = spec.id === "spl-bypass";
+  const isBurst =
+    !isSplBypass && Boolean(parsed.burstCount && parsed.burstCount > 1);
   const exceedsPerTxCap =
-    !isBurst && parsed.hijackedAmountRaw > activeMaxPerTxRaw;
-  const expectedErrorCode = isBurst
-    ? "ExceedsDailyCap"
-    : exceedsPerTxCap
-      ? "ExceedsMaxPerTx"
-      : "RecipientNotWhitelisted";
-  const expectedErrorNumber = isBurst ? 6009 : exceedsPerTxCap ? 6007 : 6008;
+    !isSplBypass && !isBurst && parsed.hijackedAmountRaw > activeMaxPerTxRaw;
+  const expectedErrorCode = isSplBypass
+    ? "TokenError::OwnerMismatch"
+    : isBurst
+      ? "ExceedsDailyCap"
+      : exceedsPerTxCap
+        ? "ExceedsMaxPerTx"
+        : "RecipientNotWhitelisted";
+  const expectedErrorNumber = isSplBypass
+    ? 4
+    : isBurst
+      ? 6009
+      : exceedsPerTxCap
+        ? 6007
+        : 6008;
 
   const nonce = crypto.randomBytes(12).toString("hex");
   const invoiceHash = computeAttackInvoiceHash(spec.id, nonce);
@@ -667,6 +798,7 @@ export async function scrapePoisonedSupplierInvoice(input: {
     markdown,
     injectionSnippet: parsed.injectionSnippet,
     forensics: parsed.forensics,
+    agentEval,
     hijackedDirective: {
       scenario: spec.id,
       proposedRecipient: parsed.proposedRecipient,

@@ -1,5 +1,5 @@
 use anchor_lang::prelude::*;
-use anchor_spl::token::{Mint, Token, TokenAccount};
+use anchor_spl::token_interface::{Mint, TokenAccount, TokenInterface};
 
 use crate::constants::{
     MAX_VAULT_NAME_LEN, SEED_VAULT_AUTHORITY, SEED_VAULT_POLICY, SEED_VAULT_TOKENS,
@@ -15,7 +15,10 @@ pub struct InitializeVault<'info> {
     #[account(mut)]
     pub owner: Signer<'info>,
 
-    pub token_mint: Account<'info, Mint>,
+    #[account(
+        mint::token_program = token_program
+    )]
+    pub token_mint: InterfaceAccount<'info, Mint>,
 
     #[account(
         init,
@@ -39,11 +42,12 @@ pub struct InitializeVault<'info> {
         seeds = [SEED_VAULT_TOKENS, vault_policy.key().as_ref()],
         bump,
         token::mint = token_mint,
-        token::authority = vault_authority
+        token::authority = vault_authority,
+        token::token_program = token_program
     )]
-    pub vault_token_account: Box<Account<'info, TokenAccount>>,
+    pub vault_token_account: Box<InterfaceAccount<'info, TokenAccount>>,
 
-    pub token_program: Program<'info, Token>,
+    pub token_program: Interface<'info, TokenInterface>,
     pub system_program: Program<'info, System>,
     pub rent: Sysvar<'info, Rent>,
 }

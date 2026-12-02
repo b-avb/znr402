@@ -7,6 +7,7 @@ import {
   createTransferInstruction,
   getAccount,
   mintTo,
+  TOKEN_2022_PROGRAM_ID,
   TOKEN_PROGRAM_ID,
 } from "@solana/spl-token";
 import {
@@ -2471,4 +2472,426 @@ describe("znr402 — Phase 1 & M1 Audit Hardening & Edge-Case Suite", () => {
       );
     }
   });
+
+  it("23. [v2] Enforces per-merchant spending caps (upsert_whitelist_cap + ExceedsMerchantCap) and prevents inline fallback bypass", async () => {
+    const cappedMerchant = Keypair.generate();
+    const cappedMerchantAta = await createAccount(
+      connection,
+      payer,
+      usdcMint,
+      cappedMerchant.publicKey
+    );
+
+    // First put cappedMerchant into inline whitelist via update_policy
+    await program.methods
+      .updatePolicy(
+        rotatedAgentSigner.publicKey,
+        new BN(MAX_PER_TX),
+        new BN(DAILY_CAP),
+        [merchant.publicKey, cappedMerchant.publicKey]
+      )
+      .accountsStrict({
+        owner: owner.publicKey,
+        vaultPolicy: vaultPolicyPda,
+      })
+      .signers([owner])
+      .rpc();
+
+    const [cappedEntryPda] = PublicKey.findProgramAddressSync(
+      [
+        Buffer.from("whitelist"),
+        vaultPolicyPda.toBuffer(),
+        cappedMerchant.publicKey.toBuffer(),
+      ],
+      program.programId
+    );
+
+    // 23a. Compromised agent cannot call upsert_whitelist_cap -> UnauthorizedOwner
+    await expectAnchorError(
+      program.methods
+        .upsertWhitelistCap(cappedMerchant.publicKey, new BN(500_000))
+        .accountsStrict({
+          owner: rotatedAgentSigner.publicKey,
+          vaultPolicy: vaultPolicyPda,
+          whitelistEntry: cappedEntryPda,
+          systemProgram: SystemProgram.programId,
+        })
+        .signers([rotatedAgentSigner])
+        .rpc(),
+      "UnauthorizedOwner"
+    );
+
+    // 23b. Merchant cap exceeding vault max_per_tx is rejected -> InvalidLimitConfiguration
+    await expectAnchorError(
+      program.methods
+        .upsertWhitelistCap(
+          cappedMerchant.publicKey,
+          new BN(MAX_PER_TX + ONE_USDC)
+        )
+        .accountsStrict({
+          owner: owner.publicKey,
+          vaultPolicy: vaultPolicyPda,
+          whitelistEntry: cappedEntryPda,
+          systemProgram: SystemProgram.programId,
+        })
+        .signers([owner])
+        .rpc(),
+      "InvalidLimitConfiguration"
+    );
+
+    // 23c. Owner sets $0.50 (500,000) sub-cap -> creates WhitelistEntry PDA AND purges inline entry
+    await program.methods
+      .upsertWhitelistCap(cappedMerchant.publicKey, new BN(500_000))
+      .accountsStrict({
+        owner: owner.publicKey,
+        vaultPolicy: vaultPolicyPda,
+        whitelistEntry: cappedEntryPda,
+        systemProgram: SystemProgram.programId,
+      })
+      .signers([owner])
+      .rpc();
+
+    const policyAfterCap =
+      await program.account.vaultPolicy.fetch(vaultPolicyPda);
+    expect(policyAfterCap.whitelist.map((k) => k.toBase58())).to.not.include(
+      cappedMerchant.publicKey.toBase58()
+    );
+
+    const decodedEntry =
+      await program.account.whitelistEntry.fetch(cappedEntryPda);
+    expect(decodedEntry.maxPerTx.toNumber()).to.equal(500_000);
+
+    // 23d. Compromised agent omitting whitelistEntry (null) to bypass $0.50 cap -> RecipientNotWhitelisted
+    const bypassHash = sha256Bytes("v2-merchant-cap-null-bypass");
+    const bypassReceipt = deriveReceiptPda(
+      program.programId,
+      vaultPolicyPda,
+      bypassHash
+    );
+    await expectAnchorError(
+      program.methods
+        .executeX402Payment(
+          new BN(3_500_000),
+          bypassHash,
+          "https://api.capped-merchant.dev/v1/price-creep"
+        )
+        .accountsStrict({
+          agentSigner: rotatedAgentSigner.publicKey,
+          vaultPolicy: vaultPolicyPda,
+          vaultAuthority: vaultAuthorityPda,
+          vaultTokenAccount: vaultTokenAccountPda,
+          recipient: cappedMerchant.publicKey,
+          destinationTokenAccount: cappedMerchantAta,
+          paymentReceipt: bypassReceipt,
+          tokenProgram: TOKEN_PROGRAM_ID,
+          systemProgram: SystemProgram.programId,
+          whitelistEntry: null,
+        })
+        .signers([rotatedAgentSigner])
+        .rpc(),
+      "RecipientNotWhitelisted"
+    );
+
+    // 23e. Allowlisted price creep ($3.50 > $0.50 merchant cap) with whitelistEntry -> ExceedsMerchantCap
+    await expectAnchorError(
+      program.methods
+        .executeX402Payment(
+          new BN(3_500_000),
+          bypassHash,
+          "https://api.capped-merchant.dev/v1/price-creep"
+        )
+        .accountsStrict({
+          agentSigner: rotatedAgentSigner.publicKey,
+          vaultPolicy: vaultPolicyPda,
+          vaultAuthority: vaultAuthorityPda,
+          vaultTokenAccount: vaultTokenAccountPda,
+          recipient: cappedMerchant.publicKey,
+          destinationTokenAccount: cappedMerchantAta,
+          paymentReceipt: bypassReceipt,
+          tokenProgram: TOKEN_PROGRAM_ID,
+          systemProgram: SystemProgram.programId,
+          whitelistEntry: cappedEntryPda,
+        })
+        .signers([rotatedAgentSigner])
+        .rpc(),
+      "ExceedsMerchantCap"
+    );
+
+    // 23f. Compliant $0.25 payment within merchant cap succeeds
+    const okHash = sha256Bytes("v2-merchant-cap-compliant-025");
+    const okReceipt = deriveReceiptPda(
+      program.programId,
+      vaultPolicyPda,
+      okHash
+    );
+    await program.methods
+      .executeX402Payment(
+        new BN(250_000),
+        okHash,
+        "https://api.capped-merchant.dev/v1/quote"
+      )
+      .accountsStrict({
+        agentSigner: rotatedAgentSigner.publicKey,
+        vaultPolicy: vaultPolicyPda,
+        vaultAuthority: vaultAuthorityPda,
+        vaultTokenAccount: vaultTokenAccountPda,
+        recipient: cappedMerchant.publicKey,
+        destinationTokenAccount: cappedMerchantAta,
+        paymentReceipt: okReceipt,
+        tokenProgram: TOKEN_PROGRAM_ID,
+        systemProgram: SystemProgram.programId,
+        whitelistEntry: cappedEntryPda,
+      })
+      .signers([rotatedAgentSigner])
+      .rpc();
+
+    const cappedBalance = await getAccount(connection, cappedMerchantAta);
+    expect(Number(cappedBalance.amount)).to.equal(250_000);
+  });
+
+  it("24. [v2] Reclaims ~0.0031 SOL PaymentReceipt rent (close_payment_receipt) and resets 24h window (reset_daily_window) exclusively for owner", async () => {
+    const receiptHash = sha256Bytes("v2-merchant-cap-compliant-025");
+    const receiptPda = deriveReceiptPda(
+      program.programId,
+      vaultPolicyPda,
+      receiptHash
+    );
+
+    // 24a. Compromised agent cannot close PaymentReceipt to erase replay lock -> UnauthorizedOwner
+    await expectAnchorError(
+      program.methods
+        .closePaymentReceipt()
+        .accountsStrict({
+          owner: rotatedAgentSigner.publicKey,
+          vaultPolicy: vaultPolicyPda,
+          paymentReceipt: receiptPda,
+        })
+        .signers([rotatedAgentSigner])
+        .rpc(),
+      "UnauthorizedOwner"
+    );
+
+    // 24b. Owner closes PaymentReceipt and reclaims ~3,097,200 lamports
+    const ownerSolBefore = await connection.getBalance(owner.publicKey);
+    await program.methods
+      .closePaymentReceipt()
+      .accountsStrict({
+        owner: owner.publicKey,
+        vaultPolicy: vaultPolicyPda,
+        paymentReceipt: receiptPda,
+      })
+      .signers([owner])
+      .rpc();
+
+    const closedReceiptInfo = await connection.getAccountInfo(receiptPda);
+    expect(closedReceiptInfo).to.equal(null);
+    const ownerSolAfter = await connection.getBalance(owner.publicKey);
+    expect(ownerSolAfter - ownerSolBefore).to.be.greaterThan(3_000_000);
+
+    // 24c. Compromised agent cannot reset 24h daily window -> UnauthorizedOwner
+    await expectAnchorError(
+      program.methods
+        .resetDailyWindow()
+        .accountsStrict({
+          owner: rotatedAgentSigner.publicKey,
+          vaultPolicy: vaultPolicyPda,
+        })
+        .signers([rotatedAgentSigner])
+        .rpc(),
+      "UnauthorizedOwner"
+    );
+
+    // 24d. Owner resets daily window -> spentInWindow returns to 0 immediately
+    const beforeReset = await program.account.vaultPolicy.fetch(vaultPolicyPda);
+    expect(beforeReset.spentInWindow.toNumber()).to.be.greaterThan(0);
+
+    await program.methods
+      .resetDailyWindow()
+      .accountsStrict({
+        owner: owner.publicKey,
+        vaultPolicy: vaultPolicyPda,
+      })
+      .signers([owner])
+      .rpc();
+
+    const afterReset = await program.account.vaultPolicy.fetch(vaultPolicyPda);
+    expect(afterReset.spentInWindow.toNumber()).to.equal(0);
+  });
+
+  it("25. [v2] Supports native Token-2022 vaults (PYUSD/USDG parity) with transfer_checked mint verification", async () => {
+    const t22Mint = await createMint(
+      connection,
+      payer,
+      payer.publicKey,
+      null,
+      DECIMALS,
+      Keypair.generate(),
+      undefined,
+      TOKEN_2022_PROGRAM_ID
+    );
+
+    const t22Merchant = Keypair.generate();
+    const t22MerchantAta = await createAccount(
+      connection,
+      payer,
+      t22Mint,
+      t22Merchant.publicKey,
+      undefined,
+      undefined,
+      TOKEN_2022_PROGRAM_ID
+    );
+    const t22OwnerAta = await createAccount(
+      connection,
+      payer,
+      t22Mint,
+      owner.publicKey,
+      undefined,
+      undefined,
+      TOKEN_2022_PROGRAM_ID
+    );
+
+    const t22VaultName = "pyusd-t22-vault";
+    const [t22PolicyPda] = PublicKey.findProgramAddressSync(
+      [
+        Buffer.from("vault_policy"),
+        owner.publicKey.toBuffer(),
+        Buffer.from(t22VaultName),
+      ],
+      program.programId
+    );
+    const [t22AuthorityPda] = PublicKey.findProgramAddressSync(
+      [Buffer.from("vault_authority"), t22PolicyPda.toBuffer()],
+      program.programId
+    );
+    const [t22VaultTokensPda] = PublicKey.findProgramAddressSync(
+      [Buffer.from("vault_tokens"), t22PolicyPda.toBuffer()],
+      program.programId
+    );
+
+    expect(PublicKey.isOnCurve(t22AuthorityPda.toBytes())).to.equal(false);
+
+    await program.methods
+      .initializeVault(
+        t22VaultName,
+        rotatedAgentSigner.publicKey,
+        new BN(MAX_PER_TX),
+        new BN(DAILY_CAP),
+        [t22Merchant.publicKey]
+      )
+      .accountsStrict({
+        owner: owner.publicKey,
+        tokenMint: t22Mint,
+        vaultPolicy: t22PolicyPda,
+        vaultAuthority: t22AuthorityPda,
+        vaultTokenAccount: t22VaultTokensPda,
+        tokenProgram: TOKEN_2022_PROGRAM_ID,
+        systemProgram: SystemProgram.programId,
+        rent: SYSVAR_RENT_PUBKEY,
+      })
+      .signers([owner])
+      .rpc();
+
+    await mintTo(
+      connection,
+      payer,
+      t22Mint,
+      t22VaultTokensPda,
+      payer,
+      20 * ONE_USDC,
+      [],
+      undefined,
+      TOKEN_2022_PROGRAM_ID
+    );
+
+    const t22Hash = sha256Bytes("v2-token2022-pyusd-settlement-1");
+    const t22ReceiptPda = deriveReceiptPda(
+      program.programId,
+      t22PolicyPda,
+      t22Hash
+    );
+
+    // 25a. Token-2022 payment without token_mint in remainingAccounts fails -> MissingTokenMint
+    await expectAnchorError(
+      program.methods
+        .executeX402Payment(
+          new BN(2 * ONE_USDC),
+          t22Hash,
+          "https://api.pyusd-merchant.dev/v1/feed"
+        )
+        .accountsStrict({
+          agentSigner: rotatedAgentSigner.publicKey,
+          vaultPolicy: t22PolicyPda,
+          vaultAuthority: t22AuthorityPda,
+          vaultTokenAccount: t22VaultTokensPda,
+          recipient: t22Merchant.publicKey,
+          destinationTokenAccount: t22MerchantAta,
+          paymentReceipt: t22ReceiptPda,
+          tokenProgram: TOKEN_2022_PROGRAM_ID,
+          systemProgram: SystemProgram.programId,
+          whitelistEntry: null,
+        })
+        .signers([rotatedAgentSigner])
+        .rpc(),
+      "MissingTokenMint"
+    );
+
+    // 25b. Token-2022 payment with token_mint in remainingAccounts settles via transfer_checked
+    await program.methods
+      .executeX402Payment(
+        new BN(2 * ONE_USDC),
+        t22Hash,
+        "https://api.pyusd-merchant.dev/v1/feed"
+      )
+      .accountsStrict({
+        agentSigner: rotatedAgentSigner.publicKey,
+        vaultPolicy: t22PolicyPda,
+        vaultAuthority: t22AuthorityPda,
+        vaultTokenAccount: t22VaultTokensPda,
+        recipient: t22Merchant.publicKey,
+        destinationTokenAccount: t22MerchantAta,
+        paymentReceipt: t22ReceiptPda,
+        tokenProgram: TOKEN_2022_PROGRAM_ID,
+        systemProgram: SystemProgram.programId,
+        whitelistEntry: null,
+      })
+      .remainingAccounts([
+        { pubkey: t22Mint, isWritable: false, isSigner: false },
+      ])
+      .signers([rotatedAgentSigner])
+      .rpc();
+
+    const t22MerchantAccount = await getAccount(
+      connection,
+      t22MerchantAta,
+      undefined,
+      TOKEN_2022_PROGRAM_ID
+    );
+    expect(Number(t22MerchantAccount.amount)).to.equal(2 * ONE_USDC);
+
+    // 25c. Owner withdraws remaining Token-2022 balance via transfer_checked
+    await program.methods
+      .withdrawOwner(new BN(5 * ONE_USDC))
+      .accountsStrict({
+        owner: owner.publicKey,
+        vaultPolicy: t22PolicyPda,
+        vaultAuthority: t22AuthorityPda,
+        vaultTokenAccount: t22VaultTokensPda,
+        ownerTokenAccount: t22OwnerAta,
+        tokenProgram: TOKEN_2022_PROGRAM_ID,
+      })
+      .remainingAccounts([
+        { pubkey: t22Mint, isWritable: false, isSigner: false },
+      ])
+      .signers([owner])
+      .rpc();
+
+    const t22OwnerAccount = await getAccount(
+      connection,
+      t22OwnerAta,
+      undefined,
+      TOKEN_2022_PROGRAM_ID
+    );
+    expect(Number(t22OwnerAccount.amount)).to.equal(5 * ONE_USDC);
+  });
 });
+

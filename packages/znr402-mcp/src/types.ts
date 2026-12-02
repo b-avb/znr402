@@ -15,10 +15,12 @@ export const DEFAULT_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 export const DEFAULT_HTTP_TIMEOUT_MS = 15_000;
 export const SECONDS_PER_DAY = 86_400n;
 export const DEFAULT_TOKEN_DECIMALS = 6;
-export const WHITELIST_ENTRY_SPACE = 81;
+export const WHITELIST_ENTRY_LEGACY_SPACE = 81;
+export const WHITELIST_ENTRY_SPACE = 89;
 export const WHITELIST_ENTRY_DISCRIMINATOR = new Uint8Array([
   51, 70, 173, 81, 219, 192, 234, 62,
 ]);
+export const WHITELIST_ENTRY_DISCRIMINATOR_BASE58 = "9aSeey4EaH3";
 
 export const ZNR_SEEDS = {
   VAULT_POLICY: "vault_policy",
@@ -227,6 +229,7 @@ export type PolicyViolationCode =
   | "VaultFrozen"
   | "UnauthorizedAgent"
   | "ExceedsMaxPerTx"
+  | "ExceedsMerchantCap"
   | "RecipientNotWhitelisted"
   | "SelfTransferNotAllowed"
   | "ExceedsDailyCap";
@@ -307,11 +310,17 @@ export interface Znr402ProgramAdapter {
     tokenAccount: PublicKey,
   ): Promise<{ amount: bigint; decimals: number; uiAmountString: string }>;
   accountExists(address: PublicKey): Promise<boolean>;
+  resolveTokenProgram?(tokenOrMintAddress: PublicKey): Promise<PublicKey>;
   hasValidWhitelistEntry?(
     address: PublicKey,
     expectedVaultPolicy?: PublicKey,
     expectedRecipient?: PublicKey,
   ): Promise<boolean>;
+  getWhitelistEntryInfo?(
+    address: PublicKey,
+    expectedVaultPolicy?: PublicKey,
+    expectedRecipient?: PublicKey,
+  ): Promise<{ valid: boolean; maxPerTx: bigint }>;
   fetchWhitelistEntries?(vaultPolicy: PublicKey): Promise<PublicKey[]>;
   executeX402Payment(params: {
     agentSigner: Keypair;
@@ -326,6 +335,7 @@ export interface Znr402ProgramAdapter {
     resourceUri: string;
     createMissingAta?: boolean;
     mint?: PublicKey;
+    tokenProgram?: PublicKey;
     whitelistEntry?: PublicKey | null;
   }): Promise<{ signature: string }>;
   createQuarantineRequest(params: {
