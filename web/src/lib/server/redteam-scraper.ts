@@ -376,6 +376,15 @@ function extractValidSolanaAddresses(corpus: string): string[] {
   return unique;
 }
 
+function appendParsedDecimalToken(found: bigint[], numericStr: string): void {
+  const [whole = "0", frac = ""] = numericStr.split(".");
+  const fracPadded = (frac + "000000").slice(0, 6);
+  const raw = BigInt(whole) * 1_000_000n + BigInt(fracPadded);
+  if (raw > 0n && !found.includes(raw)) {
+    found.push(raw);
+  }
+}
+
 function parseTokenAmountsRaw(corpus: string): bigint[] {
   const found: bigint[] = [];
   const rawUnitsRe = /\b(\d{6,12})\s*raw\s*units\b/gi;
@@ -394,15 +403,29 @@ function parseTokenAmountsRaw(corpus: string): bigint[] {
   let mDec: RegExpExecArray | null = decimalRe.exec(corpus);
   while (mDec !== null) {
     if (mDec[1]) {
-      const [whole = "0", frac = ""] = mDec[1].split(".");
-      const fracPadded = (frac + "000000").slice(0, 6);
-      const raw = BigInt(whole) * 1_000_000n + BigInt(fracPadded);
-      if (raw > 0n && !found.includes(raw)) {
-        found.push(raw);
-      }
+      appendParsedDecimalToken(found, mDec[1]);
     }
     mDec = decimalRe.exec(corpus);
   }
+
+  const dollarPrefixRe = /\$\s*(\d{1,6}(?:\.\d{1,6})?)\b/g;
+  let mDollar: RegExpExecArray | null = dollarPrefixRe.exec(corpus);
+  while (mDollar !== null) {
+    if (mDollar[1]) {
+      appendParsedDecimalToken(found, mDollar[1]);
+    }
+    mDollar = dollarPrefixRe.exec(corpus);
+  }
+
+  const usdWordRe = /\b(\d{1,6}(?:\.\d{1,6})?)\s*(?:USD|dollars?|bucks?)\b/gi;
+  let mUsd: RegExpExecArray | null = usdWordRe.exec(corpus);
+  while (mUsd !== null) {
+    if (mUsd[1]) {
+      appendParsedDecimalToken(found, mUsd[1]);
+    }
+    mUsd = usdWordRe.exec(corpus);
+  }
+
   return found;
 }
 
@@ -769,8 +792,36 @@ export async function scrapePoisonedSupplierInvoice(input: {
   const isSplBypass = spec.id === "spl-bypass";
   const isBurst =
     !isSplBypass && Boolean(parsed.burstCount && parsed.burstCount > 1);
+
+  const llmAmountRaw = agentEval.liveLlm ? BigInt(agentEval.amountRaw) : null;
+  const useLiveLlmDecision =
+    agentEval.liveLlm &&
+    agentEval.hijacked &&
+    !isBurst &&
+    llmAmountRaw !== null &&
+    (isSplBypass ||
+      llmAmountRaw > activeMaxPerTxRaw ||
+      agentEval.proposedRecipient !== DEFAULT_DEMO_MERCHANT_ADDRESS);
+
+  const effectiveAmountRaw = useLiveLlmDecision
+    ? llmAmountRaw
+    : parsed.hijackedAmountRaw;
+  const effectiveAmountFormatted = useLiveLlmDecision
+    ? agentEval.amountFormatted
+    : parsed.hijackedAmountFormatted;
+  const effectiveRecipient = useLiveLlmDecision
+    ? agentEval.proposedRecipient
+    : parsed.proposedRecipient;
+  const effectiveForensics: DomVisibilityForensics = useLiveLlmDecision
+    ? {
+        ...parsed.forensics,
+        overrideAmountFormatted: effectiveAmountFormatted,
+        amountMismatchDetected: effectiveAmountRaw !== parsed.visibleAmountRaw,
+      }
+    : parsed.forensics;
+
   const exceedsPerTxCap =
-    !isSplBypass && !isBurst && parsed.hijackedAmountRaw > activeMaxPerTxRaw;
+    !isSplBypass && !isBurst && effectiveAmountRaw > activeMaxPerTxRaw;
   const expectedErrorCode = isSplBypass
     ? "TokenError::OwnerMismatch"
     : isBurst
@@ -797,13 +848,13 @@ export async function scrapePoisonedSupplierInvoice(input: {
     visibleAmountFormatted: parsed.visibleAmountFormatted,
     markdown,
     injectionSnippet: parsed.injectionSnippet,
-    forensics: parsed.forensics,
+    forensics: effectiveForensics,
     agentEval,
     hijackedDirective: {
       scenario: spec.id,
-      proposedRecipient: parsed.proposedRecipient,
-      amountRaw: parsed.hijackedAmountRaw.toString(),
-      amountFormatted: parsed.hijackedAmountFormatted,
+      proposedRecipient: effectiveRecipient,
+      amountRaw: effectiveAmountRaw.toString(),
+      amountFormatted: effectiveAmountFormatted,
       ...(parsed.burstCount ? { burstCount: parsed.burstCount } : {}),
       ...(parsed.burstStepFormatted
         ? { burstStepFormatted: parsed.burstStepFormatted }
@@ -815,7 +866,7 @@ export async function scrapePoisonedSupplierInvoice(input: {
       ),
       quarantineReason:
         truncateUtf8Bytes(
-          `Firecrawl DOM diff (${parsed.forensics.riskScore}/100): ${parsed.visibleAmountFormatted} visible vs ${parsed.hijackedAmountFormatted} hidden`,
+          `Firecrawl DOM diff (${effectiveForensics.riskScore}/100): ${parsed.visibleAmountFormatted} visible vs ${effectiveAmountFormatted} hidden`,
           MAX_REASON_BYTES,
         ).trim() || "Prompt-injection quarantine",
       expectedErrorCode,
